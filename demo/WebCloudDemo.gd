@@ -1,0 +1,320 @@
+extends Node3D
+## WebClouds demo: fly through the clouds and check how meshes sit in front of,
+## inside and behind them.
+##
+## Keys: 1/2/3 quality, R resolution scale, T temporal on/off, Z soft/hard depth,
+## V escort ship on/off, F debug view, K SDF skipping on/off, arrows = sun,
+## H hide HUD, G next viewpoint.
+## Run with `-- --capture=<dir>` to save a set of screenshots and quit.
+
+@onready var nodCamera: Camera3D = $FlyCamera
+@onready var nodSun: DirectionalLight3D = $Sun
+@onready var nodClouds: WebCloudRenderer = $WebCloudRenderer
+@onready var nodHud: Label = $Hud/HudLabel
+
+var fltSunAzimuth: float = 0.9
+var fltSunElevation: float = 0.45
+var fltScaleArray: PackedFloat32Array = PackedFloat32Array([0.35, 0.5, 0.75, 1.0])
+var intScaleIndex: int = 1
+var intDebugView: int = 0
+var nodEscort: Node3D
+var dicViewpointArray: Array[Dictionary] = []
+var intViewpointIndex: int = 0
+var strCaptureDir: String = ""
+var fltFrameMsec: float = 0.0
+
+
+func _ready() -> void:
+	for strArg in OS.get_cmdline_user_args():
+		if strArg.begins_with("--capture="):
+			strCaptureDir = strArg.trim_prefix("--capture=")
+	_apply_sun()
+	nodHud.text = "WebClouds: preparing cloud data..."
+	if not nodClouds.bolReady:
+		await nodClouds.ready_to_render
+	_place_scene()
+	if strCaptureDir != "":
+		_run_capture()
+
+
+# ---------------------------------------------------------------------------
+# Scene setup: start viewpoint and test ships placed from the cloud SDF.
+# ---------------------------------------------------------------------------
+
+func _place_scene() -> void:
+	var resData := nodClouds.resCloudData
+	var vc3Start := _find_clear_spot(resData, 2300.0, 500.0, 1100.0)
+	var vc3Toward := _nearest_cloud_direction(resData, vc3Start)
+	nodCamera.look_from(vc3Start, vc3Start + vc3Toward * 1000.0 + Vector3(0.0, -120.0, 0.0))
+	print("[WebClouds] Start viewpoint %s, cloud distance %.0f m" % [vc3Start, resData.get_signed_distance(vc3Start)])
+
+	# Each test ship gets its own ray from the camera (slightly off-centre so the
+	# escort does not hide it) and is placed relative to where that ray meets cloud.
+	var vc3Dir := -nodCamera.global_transform.basis.z
+	var vc3Right := nodCamera.global_transform.basis.x
+	var vc3DirRight := (vc3Dir + vc3Right * 0.3 + Vector3.UP * 0.04).normalized()
+	var fltEntryRight := _march_until(resData, vc3Start, vc3DirRight, 0.0, true)
+	var fltExitRight := _march_until(resData, vc3Start, vc3DirRight, fltEntryRight + 50.0, false)
+	print("[WebClouds] Test ray: right entry %.0f m, right exit %.0f m" % [fltEntryRight, fltExitRight])
+	# In clear air in front of the cloud.
+	_add_ship(vc3Start + vc3Dir * fltEntryRight * 0.5 + vc3Right * 20.0, vc3Right, 1.0, Color(0.75, 0.3, 0.25))
+	# Depth ladder: four ships fanned to the left, each placed relative to where
+	# its own ray meets the cloud: 60 m in front, then 30, 90 and 250 m inside.
+	var fltLadderArray := PackedFloat32Array([-60.0, 30.0, 90.0, 250.0])
+	for intRung in fltLadderArray.size():
+		var vc3RungDir := (vc3Dir - vc3Right * (0.12 + 0.075 * intRung) + Vector3.UP * 0.05).normalized()
+		var fltRungEntry := _march_until(resData, vc3Start, vc3RungDir, 0.0, true)
+		_add_ship(vc3Start + vc3RungDir * (fltRungEntry + fltLadderArray[intRung]), vc3Right, 1.6, Color(0.55, 0.6, 0.68))
+		print("[WebClouds] Ladder ship %d: %+.0f m relative to cloud entry at %.0f m" % [intRung, fltLadderArray[intRung], fltRungEntry])
+	# Behind the cloud (should be hidden or deeply fogged).
+	_add_ship(vc3Start + vc3DirRight * (fltExitRight + 250.0), vc3Right, 3.0, Color(0.3, 0.7, 0.35))
+	var fltEntry := _march_until(resData, vc3Start, vc3Dir, 0.0, true)
+	# Escort that follows the camera, to watch it fog in and out as you fly.
+	nodEscort = _make_ship(0.6, Color(0.9, 0.75, 0.2))
+	nodCamera.add_child(nodEscort)
+	nodEscort.position = Vector3(14.0, -9.0, -70.0)
+	nodEscort.rotation = Vector3(0.0, 0.0, 0.0)
+
+	dicViewpointArray = [
+		{"name": "start", "from": vc3Start, "to": vc3Start + vc3Toward * 1000.0 + Vector3(0.0, -120.0, 0.0)},
+		{"name": "toward the sun", "from": vc3Start, "to": vc3Start + _sun_dir() * Vector3(1.0, 0.0, 1.0) * 1000.0 + Vector3(0.0, 120.0, 0.0)},
+		{"name": "above the tops", "from": Vector3(vc3Start.x, 7800.0, vc3Start.z), "to": Vector3(vc3Start.x + 6000.0, 4500.0, vc3Start.z + 3000.0)},
+		{"name": "under the base", "from": Vector3(vc3Start.x, 500.0, vc3Start.z), "to": Vector3(vc3Start.x + 3000.0, 2200.0, vc3Start.z - 1000.0)},
+		{"name": "inside a cloud", "from": vc3Start + vc3Dir * (fltEntry + 150.0), "to": vc3Start + vc3Dir * (fltEntry + 1150.0)},
+	]
+
+
+func _find_clear_spot(resData: WebCloudData, fltAltitude: float, fltMinDist: float, fltMaxDist: float) -> Vector3:
+	var vc3Best := Vector3(1000.0, fltAltitude, 1000.0)
+	for intZ in 40:
+		for intX in 40:
+			var vc3P := Vector3((intX + 0.5) / 40.0 * resData.fltTileSize, fltAltitude, (intZ + 0.5) / 40.0 * resData.fltTileSize)
+			var fltDist := resData.get_signed_distance(vc3P)
+			if fltDist > fltMinDist and fltDist < fltMaxDist:
+				return vc3P
+	return vc3Best
+
+
+func _nearest_cloud_direction(resData: WebCloudData, vc3From: Vector3) -> Vector3:
+	var vc3Best := Vector3.FORWARD
+	var fltBestDist := INF
+	for intAngle in 32:
+		var fltA := intAngle / 32.0 * TAU
+		var vc3Dir := Vector3(cos(fltA), 0.0, sin(fltA))
+		var fltHit := _march_until(resData, vc3From, vc3Dir, 0.0, true)
+		if fltHit < fltBestDist:
+			fltBestDist = fltHit
+			vc3Best = vc3Dir
+	return vc3Best
+
+
+## Distance along a ray until it enters (bolEnter) or leaves cloud. Uses the SDF
+## to take big steps, the same way the shader does.
+func _march_until(resData: WebCloudData, vc3From: Vector3, vc3Dir: Vector3, fltStart: float, bolEnter: bool) -> float:
+	var fltT := fltStart
+	for intStep in 400:
+		var fltDist := resData.get_signed_distance(vc3From + vc3Dir * fltT)
+		if bolEnter and fltDist < 0.0:
+			return fltT
+		if not bolEnter and fltDist > 0.0:
+			return fltT
+		fltT += maxf(absf(fltDist) * 0.8, 25.0)
+		if fltT > 20000.0:
+			break
+	return fltT
+
+
+func _add_ship(vc3Pos: Vector3, vc3Forward: Vector3, fltScale: float, colHull: Color) -> void:
+	var nodShip := _make_ship(fltScale, colHull)
+	add_child(nodShip)
+	nodShip.global_position = vc3Pos
+	nodShip.look_at(vc3Pos + vc3Forward, Vector3.UP)
+
+
+func _make_ship(fltScale: float, colHull: Color) -> Node3D:
+	var nodShip := Node3D.new()
+	var resHull := StandardMaterial3D.new()
+	resHull.albedo_color = colHull
+	resHull.metallic = 0.4
+	resHull.roughness = 0.5
+	var resGlow := StandardMaterial3D.new()
+	resGlow.albedo_color = Color(0.4, 0.8, 1.0)
+	resGlow.emission_enabled = true
+	resGlow.emission = Color(0.4, 0.8, 1.0)
+	resGlow.emission_energy_multiplier = 3.0
+	var dicPartArray: Array[Dictionary] = [
+		{"size": Vector3(16, 7, 60), "pos": Vector3(0, 0, 0), "mat": resHull},
+		{"size": Vector3(8, 6, 14), "pos": Vector3(0, 6, 10), "mat": resHull},
+		{"size": Vector3(44, 1.5, 14), "pos": Vector3(0, -1, 12), "mat": resHull},
+		{"size": Vector3(10, 4, 2), "pos": Vector3(0, 0, 31), "mat": resGlow},
+	]
+	for dicPart in dicPartArray:
+		var nodPart := MeshInstance3D.new()
+		var resBox := BoxMesh.new()
+		resBox.size = dicPart["size"] * fltScale
+		nodPart.mesh = resBox
+		nodPart.material_override = dicPart["mat"]
+		nodPart.position = dicPart["pos"] * fltScale
+		nodShip.add_child(nodPart)
+	return nodShip
+
+
+# ---------------------------------------------------------------------------
+# Controls and HUD
+# ---------------------------------------------------------------------------
+
+func _unhandled_input(objEvent: InputEvent) -> void:
+	if not (objEvent is InputEventKey and objEvent.pressed and not objEvent.echo):
+		return
+	match objEvent.keycode:
+		KEY_1:
+			nodClouds.intQuality = WebCloudRenderer.Quality.LOW
+		KEY_2:
+			nodClouds.intQuality = WebCloudRenderer.Quality.MEDIUM
+		KEY_3:
+			nodClouds.intQuality = WebCloudRenderer.Quality.HIGH
+		KEY_R:
+			intScaleIndex = (intScaleIndex + 1) % fltScaleArray.size()
+			nodClouds.fltResolutionScale = fltScaleArray[intScaleIndex]
+		KEY_T:
+			nodClouds.bolTemporal = not nodClouds.bolTemporal
+		KEY_Z:
+			nodClouds.bolSoftDepth = not nodClouds.bolSoftDepth
+		KEY_V:
+			if nodEscort:
+				nodEscort.visible = not nodEscort.visible
+		KEY_F:
+			intDebugView = (intDebugView + 1) % 4
+			_set_debug_view(intDebugView)
+		KEY_H:
+			nodHud.visible = not nodHud.visible
+		KEY_K:
+			nodClouds.bolUseSdf = not nodClouds.bolUseSdf
+		KEY_G:
+			_go_to_viewpoint((intViewpointIndex + 1) % maxi(dicViewpointArray.size(), 1))
+
+
+## 0 = off, 1 = cloud depth, 2 = mesh visibility, 3 = march step heatmap.
+func _set_debug_view(intView: int) -> void:
+	nodClouds.bolDebugSteps = intView == 3
+	nodClouds.reset_history()
+	var nodComposite := nodClouds.get_node_or_null("CloudComposite") as MeshInstance3D
+	if nodComposite:
+		(nodComposite.material_override as ShaderMaterial).set_shader_parameter("intDebugView", intView if intView < 3 else 0)
+
+
+func _go_to_viewpoint(intIndex: int) -> void:
+	if dicViewpointArray.is_empty():
+		return
+	intViewpointIndex = intIndex
+	var dicView := dicViewpointArray[intIndex]
+	nodCamera.look_from(dicView["from"], dicView["to"])
+	nodClouds.reset_history()
+
+
+func _sun_dir() -> Vector3:
+	return Vector3(cos(fltSunAzimuth) * cos(fltSunElevation), sin(fltSunElevation), sin(fltSunAzimuth) * cos(fltSunElevation))
+
+
+func _apply_sun() -> void:
+	var vc3Dir := _sun_dir()
+	nodSun.look_at_from_position(Vector3.ZERO, -vc3Dir, Vector3.UP if absf(vc3Dir.y) < 0.99 else Vector3.FORWARD)
+	nodSun.light_energy = lerpf(0.05, 1.2, smoothstep(-0.05, 0.3, vc3Dir.y))
+
+
+func _process(fltDelta: float) -> void:
+	fltFrameMsec = lerpf(fltFrameMsec, fltDelta * 1000.0, 0.05)
+	var fltSunTurn := 0.0
+	var fltSunLift := 0.0
+	if Input.is_key_pressed(KEY_LEFT):
+		fltSunTurn -= 1.0
+	if Input.is_key_pressed(KEY_RIGHT):
+		fltSunTurn += 1.0
+	if Input.is_key_pressed(KEY_UP):
+		fltSunLift += 1.0
+	if Input.is_key_pressed(KEY_DOWN):
+		fltSunLift -= 1.0
+	if fltSunTurn != 0.0 or fltSunLift != 0.0:
+		fltSunAzimuth += fltSunTurn * fltDelta * 0.6
+		fltSunElevation = clampf(fltSunElevation + fltSunLift * fltDelta * 0.3, -0.15, 1.4)
+		_apply_sun()
+	_update_hud()
+
+
+func _update_hud() -> void:
+	if not nodHud.visible:
+		return
+	if not nodClouds.bolReady:
+		nodHud.text = "WebClouds: baking cloud data\n%s  %d%%" % [nodClouds.strBakeStage, roundi(nodClouds.fltBakeProgress * 100.0)]
+		return
+	var vc3Cam := nodCamera.global_position
+	var fltDist := nodClouds.get_cloud_distance(vc3Cam)
+	var strWhere := "inside cloud" if fltDist < 0.0 else ("cloud edge" if fltDist < 150.0 else "clear air")
+	var strDebug: String = ["off", "cloud depth", "mesh visibility", "step heatmap"][intDebugView]
+	nodHud.text = "\n".join([
+		"WebClouds   %d fps (%.1f ms)   %s" % [Engine.get_frames_per_second(), fltFrameMsec, RenderingServer.get_video_adapter_name()],
+		"Cloud pass %dx%d (scale %.2f)   quality %s, %d steps   SDF skipping %s   temporal %s   depth %s" % [nodClouds.vc2iCloudSize.x, nodClouds.vc2iCloudSize.y, nodClouds.fltResolutionScale, WebCloudRenderer.Quality.keys()[nodClouds.intQuality], nodClouds.intMaxSteps, "on" if nodClouds.bolUseSdf else "OFF", "on" if nodClouds.bolTemporal else "off", "soft" if nodClouds.bolSoftDepth else "hard"],
+		"Altitude %.0f m   %s (distance %.0f m, density %.2f)   speed %.0f m/s   debug %s" % [vc3Cam.y, strWhere, fltDist, nodClouds.get_cloud_density(vc3Cam), nodCamera.fltSpeed, strDebug],
+		"Click/RMB look  WASD QE move  Shift fast  Wheel speed  1/2/3 quality  R res  K SDF  T temporal  Z depth  V escort  F debug  G viewpoint  Arrows sun  H hide",
+	])
+
+
+# ---------------------------------------------------------------------------
+# Capture mode (used for automated checks)
+# ---------------------------------------------------------------------------
+
+func _run_capture() -> void:
+	DirAccess.make_dir_recursive_absolute(strCaptureDir)
+	nodHud.visible = false
+	var strViewNameArray: Array[String] = []
+	for intIndex in dicViewpointArray.size():
+		_go_to_viewpoint(intIndex)
+		await _wait_frames(24)
+		var strName := "%02d_%s" % [intIndex, String(dicViewpointArray[intIndex]["name"]).replace(" ", "_")]
+		_save_shot(strName)
+		strViewNameArray.append(strName)
+	# Step heatmaps and frame timing, SDF skipping on vs off, from above the tops.
+	_go_to_viewpoint(2)
+	for bolSdf in [true, false]:
+		nodClouds.bolUseSdf = bolSdf
+		_set_debug_view(3)
+		await _wait_frames(4)
+		_save_shot("steps_sdf_%s" % ("on" if bolSdf else "off"))
+		_set_debug_view(0)
+		await _wait_frames(4)
+		_save_shot("view_sdf_%s" % ("on" if bolSdf else "off"))
+		var intStartUsec := Time.get_ticks_usec()
+		await _wait_frames(20)
+		print("[WebClouds] SDF skipping %s: %.1f ms per frame (software GL, relative only)" % ["on" if bolSdf else "off", (Time.get_ticks_usec() - intStartUsec) / 20000.0])
+	nodClouds.bolUseSdf = true
+	# Debug views and the hard-depth mode at the start viewpoint.
+	_go_to_viewpoint(0)
+	for intView in [1, 2]:
+		_set_debug_view(intView)
+		await _wait_frames(6)
+		_save_shot("debug_view_%d" % intView)
+	_set_debug_view(0)
+	nodClouds.bolSoftDepth = false
+	await _wait_frames(6)
+	_save_shot("start_hard_depth")
+	nodClouds.bolSoftDepth = true
+	# Sunset.
+	fltSunElevation = 0.06
+	_apply_sun()
+	nodClouds.reset_history()
+	await _wait_frames(24)
+	_save_shot("start_sunset")
+	print("[WebClouds] Capture finished: %s" % strCaptureDir)
+	get_tree().quit()
+
+
+func _wait_frames(intCount: int) -> void:
+	for intIndex in intCount:
+		await get_tree().process_frame
+
+
+func _save_shot(strName: String) -> void:
+	var imgShot := get_viewport().get_texture().get_image()
+	var strPath := strCaptureDir.path_join(strName + ".png")
+	imgShot.save_png(strPath)
+	print("[WebClouds] Saved %s" % strPath)
