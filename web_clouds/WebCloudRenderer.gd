@@ -13,6 +13,8 @@ extends Node
 
 signal bake_progress(strStage: String, fltProgress: float)
 signal ready_to_render
+## Emitted when a fade (fade_in, fade_out or the startup fade) reaches its target.
+signal fade_finished(fltOpacity: float)
 
 enum Quality { LOW, MEDIUM, HIGH }
 
@@ -38,6 +40,13 @@ enum Quality { LOW, MEDIUM, HIGH }
 ## Store colour in half-float viewports (WebGL 2 needs EXT_color_buffer_half_float,
 ## available on practically all desktop browsers). Off = 8-bit with scaled colour.
 @export var bolHdrStorage: bool = true
+
+@export_group("Fade")
+## Seconds to fade the clouds in once they are ready (0 = appear at once).
+@export_range(0.0, 30.0, 0.1) var fltFadeInSeconds: float = 2.5
+## Frames to wait before the fade starts, so temporal blending has settled
+## and the first visible frame is already smooth.
+@export_range(0, 30) var intFadeDelayFrames: int = 4
 
 @export_group("Depth")
 ## Soft: meshes fog in as they sink into a cloud. Hard: cloud entry depth cuts.
@@ -86,6 +95,11 @@ var _vc3PrevCamPos: Vector3 = Vector3.ZERO
 var _vc3DetailOffset: Vector3 = Vector3.ZERO
 var _nodLastCamera: Camera3D
 var _nodFoundSun: DirectionalLight3D
+## Current cloud opacity 0..1 (linear; eased when applied).
+var fltOpacity: float = 0.0
+var _fltFadeTarget: float = 1.0
+var _fltFadeSeconds: float = 2.5
+var _bolFading: bool = false
 var _intLightSteps: int = 5
 var _fltStepBase: float = 70.0
 
@@ -99,6 +113,9 @@ func _ready() -> void:
 		await _bake_at_runtime()
 	_build_nodes()
 	_apply_quality()
+	# Start invisible and fade in once the first few frames have rendered.
+	fltOpacity = 0.0 if fltFadeInSeconds > 0.0 else 1.0
+	fade_to(1.0, fltFadeInSeconds)
 	bolReady = true
 	print("[WebClouds] Renderer ready: quality %s, scale %.2f, HDR storage %s" % [Quality.keys()[intQuality], fltResolutionScale, bolHdrStorage])
 	ready_to_render.emit()
@@ -187,6 +204,38 @@ func get_render_camera() -> Camera3D:
 	return get_viewport().get_camera_3d()
 
 
+## Fade the clouds in (to fully visible) over fltSeconds.
+func fade_in(fltSeconds: float = fltFadeInSeconds) -> void:
+	fade_to(1.0, fltSeconds)
+
+
+## Fade the clouds out (to invisible) over fltSeconds.
+func fade_out(fltSeconds: float = fltFadeInSeconds) -> void:
+	fade_to(0.0, fltSeconds)
+
+
+## Fade to any opacity 0..1 over fltSeconds (0 = jump).
+func fade_to(fltTarget: float, fltSeconds: float) -> void:
+	_fltFadeTarget = clampf(fltTarget, 0.0, 1.0)
+	_fltFadeSeconds = maxf(fltSeconds, 0.0)
+	_bolFading = true
+
+
+func _update_fade(fltDelta: float) -> void:
+	# Hold at the starting opacity until the clouds have rendered a few frames.
+	if not _bolFading or _intFrame < intFadeDelayFrames:
+		return
+	if _fltFadeSeconds <= 0.0:
+		fltOpacity = _fltFadeTarget
+	else:
+		fltOpacity = move_toward(fltOpacity, _fltFadeTarget, fltDelta / _fltFadeSeconds)
+	if is_equal_approx(fltOpacity, _fltFadeTarget):
+		fltOpacity = _fltFadeTarget
+		_bolFading = false
+		print("[WebClouds] Fade finished at opacity %.2f" % fltOpacity)
+		fade_finished.emit(fltOpacity)
+
+
 func reset_history() -> void:
 	_bolHistoryValid = false
 
@@ -252,6 +301,9 @@ func _process(fltDelta: float) -> void:
 	_resCompositeMaterial.set_shader_parameter("fltColorDecode", 1.0 if bolHdrStorage else 4.0)
 	_resCompositeMaterial.set_shader_parameter("fltCameraFar", nodActiveCamera.far)
 	_resCompositeMaterial.set_shader_parameter("bolSoftDepth", bolSoftDepth)
+	_update_fade(fltDelta)
+	# Smoothstep easing: starts and ends gently.
+	_resCompositeMaterial.set_shader_parameter("fltCloudOpacity", fltOpacity * fltOpacity * (3.0 - 2.0 * fltOpacity))
 
 	_matPrevViewProj = matViewProj
 	_vc3PrevCamPos = trnCam.origin

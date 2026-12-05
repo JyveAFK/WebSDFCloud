@@ -49,6 +49,8 @@ On a real GPU expect far higher frame rates. Press **K** in the demo to compare 
 
 The composite quad is created at runtime and draws last (render priority max).
 
+The clouds fade in when they're ready instead of popping in: `fltFadeInSeconds` (default 2.5, 0 = off) after `intFadeDelayFrames` frames. Call `fade_in(seconds)`, `fade_out(seconds)` or `fade_to(opacity, seconds)` at any time; `fade_finished` fires when a fade completes.
+
 ### Gameplay queries (CPU, cheap)
 
 ```gdscript
