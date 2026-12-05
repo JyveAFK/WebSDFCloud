@@ -43,7 +43,7 @@ On a real GPU expect far higher frame rates. Press **K** in the demo to compare 
 2. Set the project to the Compatibility renderer (required for web anyway).
 3. Add a `Node`, attach `WebCloudRenderer.gd`, and set:
    * `nodCamera` (optional): your Camera3D. Leave it empty to use the scene's active camera; it is checked every frame, so switching cameras works.
-   * `nodSun` (optional): your DirectionalLight3D; its direction drives cloud lighting
+   * `nodSun` (optional): your DirectionalLight3D. Its direction, colour and `light_energy` drive cloud lighting; leave it empty to use the first DirectionalLight3D in the scene. `fltFullDaylightEnergy` sets which energy counts as full daylight, and `fltNightAmbient` sets how much moon/starlight is left at night.
    * `resCloudData`: `web_clouds/baked/web_cloud_data.res`, or leave it empty to bake at startup
    * `resSkyMaterial` (optional): a ProceduralSkyMaterial to keep the sky colours matched to the sun
 

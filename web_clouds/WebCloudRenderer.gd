@@ -19,7 +19,8 @@ enum Quality { LOW, MEDIUM, HIGH }
 ## Camera to render clouds for. Leave empty to follow the viewport's active
 ## camera (re-checked every frame, so switching cameras works).
 @export var nodCamera: Camera3D
-## Optional sun: its direction and colour drive the cloud lighting.
+## Sun light: its direction, colour and light_energy drive the cloud lighting.
+## Leave empty to use the first DirectionalLight3D in the scene.
 @export var nodSun: DirectionalLight3D
 ## Baked data. If empty or unbaked, a bake runs at startup.
 @export var resCloudData: WebCloudData
@@ -54,6 +55,12 @@ enum Quality { LOW, MEDIUM, HIGH }
 @export_range(0.0, 1.0) var fltEdgeErosion: float = 0.35
 @export var fltSunIntensity: float = 16.0
 @export var fltAmbientIntensity: float = 0.75
+## The sun's light_energy that counts as full daylight. A sun at half this
+## energy lights the clouds half as much (and the sky/ambient darken with it).
+@export var fltFullDaylightEnergy: float = 1.0
+## Ambient light left on the clouds when the sun is down or at zero energy
+## (moon and starlight), as a fraction of daytime ambient.
+@export_range(0.0, 1.0) var fltNightAmbient: float = 0.04
 @export var fltMaxDistance: float = 45000.0
 @export var fltFogDistance: float = 30000.0
 ## Slow drift of the detail noise, metres per second.
@@ -78,6 +85,7 @@ var _matPrevViewProj: Projection = Projection.IDENTITY
 var _vc3PrevCamPos: Vector3 = Vector3.ZERO
 var _vc3DetailOffset: Vector3 = Vector3.ZERO
 var _nodLastCamera: Camera3D
+var _nodFoundSun: DirectionalLight3D
 var _intLightSteps: int = 5
 var _fltStepBase: float = 70.0
 
@@ -251,33 +259,59 @@ func _process(fltDelta: float) -> void:
 	_intFrame += 1
 
 
-## Sun direction and sky colours from the sun light (or a default high sun).
+## Sun direction, brightness and sky colours from the sun light (or a default
+## high sun). Both the sun's height and its light_energy count: a sun that is
+## up but dimmed (a night scene, a moon) dims the clouds too.
 func _apply_lighting(resMaterial: ShaderMaterial) -> void:
 	var vc3SunDir := Vector3(0.4, 0.55, 0.3).normalized()
 	var colSun := Color(1.0, 0.97, 0.92)
-	if nodSun != null:
-		vc3SunDir = nodSun.global_transform.basis.z.normalized()
-		colSun = nodSun.light_color
+	var fltSunEnergy := fltFullDaylightEnergy
+	var nodLight := get_sun_light()
+	if nodLight != null:
+		vc3SunDir = nodLight.global_transform.basis.z.normalized()
+		colSun = nodLight.light_color
+		fltSunEnergy = nodLight.light_energy if nodLight.is_visible_in_tree() else 0.0
+	# 1 = full daylight; above 1 the sun gets brighter, colours stay at daylight.
+	var fltLight := maxf(fltSunEnergy / maxf(fltFullDaylightEnergy, 0.0001), 0.0)
 	var fltElevation := vc3SunDir.y
 	# Warmer, dimmer sun near the horizon; fades out below it.
 	var fltDay := smoothstep(-0.12, 0.1, fltElevation)
+	# How "daytime" the scene looks: sun height and sun energy together.
+	var fltDaylight := fltDay * minf(fltLight, 1.0)
 	var colWarm := Color(1.0, 0.55, 0.3).lerp(Color(1.0, 0.96, 0.9), smoothstep(0.0, 0.45, fltElevation))
-	var vc3Sun := Vector3(colSun.r * colWarm.r, colSun.g * colWarm.g, colSun.b * colWarm.b) * fltSunIntensity * fltDay
-	var colSkyTop := Color(0.36, 0.55, 0.95).lerp(Color(0.12, 0.16, 0.3), 1.0 - fltDay)
-	var colHorizon := Color(0.72, 0.8, 0.92).lerp(Color(1.0, 0.62, 0.42), (1.0 - smoothstep(0.05, 0.35, fltElevation)) * fltDay)
-	colHorizon = colHorizon.lerp(Color(0.1, 0.12, 0.2), 1.0 - fltDay)
+	var vc3Sun := Vector3(colSun.r * colWarm.r, colSun.g * colWarm.g, colSun.b * colWarm.b) * fltSunIntensity * fltDay * fltLight
+	var colSkyTop := Color(0.36, 0.55, 0.95).lerp(Color(0.12, 0.16, 0.3), 1.0 - fltDaylight)
+	var colHorizon := Color(0.72, 0.8, 0.92).lerp(Color(1.0, 0.62, 0.42), (1.0 - smoothstep(0.05, 0.35, fltElevation)) * fltDaylight)
+	colHorizon = colHorizon.lerp(Color(0.1, 0.12, 0.2), 1.0 - fltDaylight)
 	var colAmbientBottom := colHorizon.lerp(Color(0.22, 0.24, 0.3), 0.6)
-	var fltAmbient := fltAmbientIntensity * lerpf(0.15, 1.0, fltDay)
+	# Ambient never drops to zero: fltNightAmbient is the moon/starlight floor.
+	var fltAmbient := fltAmbientIntensity * lerpf(fltNightAmbient, 1.0, fltDaylight)
 	resMaterial.set_shader_parameter("vc3SunDir", vc3SunDir)
 	resMaterial.set_shader_parameter("vc3SunColor", vc3Sun)
 	resMaterial.set_shader_parameter("vc3AmbientTop", Vector3(colSkyTop.r, colSkyTop.g, colSkyTop.b) * fltAmbient)
 	resMaterial.set_shader_parameter("vc3AmbientBottom", Vector3(colAmbientBottom.r, colAmbientBottom.g, colAmbientBottom.b) * fltAmbient)
-	resMaterial.set_shader_parameter("vc3HorizonColor", Vector3(colHorizon.r, colHorizon.g, colHorizon.b) * lerpf(0.2, 1.0, fltDay))
+	# Far clouds fade toward this colour, so it must darken at night too.
+	resMaterial.set_shader_parameter("vc3HorizonColor", Vector3(colHorizon.r, colHorizon.g, colHorizon.b) * lerpf(fltNightAmbient, 1.0, fltDaylight))
 	if resSkyMaterial != null:
 		resSkyMaterial.sky_top_color = colSkyTop
 		resSkyMaterial.sky_horizon_color = colHorizon
 		resSkyMaterial.ground_horizon_color = colHorizon
 		resSkyMaterial.ground_bottom_color = colSkyTop.lerp(colHorizon, 0.5).darkened(0.35)
+
+
+## The light that drives cloud lighting: nodSun if set, otherwise the first
+## DirectionalLight3D found in the scene (cached; re-searched if it goes away).
+func get_sun_light() -> DirectionalLight3D:
+	if nodSun != null and is_instance_valid(nodSun):
+		return nodSun
+	if _nodFoundSun == null or not is_instance_valid(_nodFoundSun) or not _nodFoundSun.is_inside_tree():
+		_nodFoundSun = null
+		var nodRoot := get_tree().current_scene if get_tree().current_scene else get_tree().root
+		var nodLightArray := nodRoot.find_children("*", "DirectionalLight3D", true, false)
+		if nodLightArray.size() > 0:
+			_nodFoundSun = nodLightArray[0] as DirectionalLight3D
+			print("[WebClouds] Using %s as the sun (no sun assigned)" % _nodFoundSun.get_path())
+	return _nodFoundSun
 
 
 # ---------------------------------------------------------------------------
