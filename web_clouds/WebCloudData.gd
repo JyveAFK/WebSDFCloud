@@ -10,6 +10,7 @@ extends Resource
 ## Everything is plain bytes so the resource saves, loads and exports to the web
 ## without needing Texture3D serialisation. Textures are rebuilt on load.
 
+## Random seed for the cloud layout; change it and re-bake for a different sky.
 @export var intSeed: int = 1
 
 @export_group("Generation")
@@ -21,20 +22,25 @@ extends Resource
 @export_range(0.0, 1.0) var fltDeckAmount: float = 0.3
 ## Cumulus base height (world Y, metres) and random variation above it.
 @export var fltCumulusBase: float = 1000.0
+## Random variation of the cumulus base above fltCumulusBase (metres).
 @export var fltCumulusBaseVariation: float = 400.0
 ## Mid-level deck base height and maximum thickness (metres).
 @export var fltDeckBase: float = 3400.0
+## Maximum thickness of the mid-level deck (metres).
 @export var fltDeckThickness: float = 450.0
 
 @export_group("Shape volume")
 ## Voxel counts of the shape volume (X and Z are horizontal and wrap).
 @export var intSizeX: int = 128
+## Voxel count of the shape volume vertically.
 @export var intSizeY: int = 48
+## Voxel count of the shape volume along Z (wraps).
 @export var intSizeZ: int = 128
 ## World size of one tile in metres (X and Z).
 @export var fltTileSize: float = 20000.0
 ## Cloud slab, world Y in metres.
 @export var fltCloudBottom: float = 600.0
+## Top of the cloud slab, world Y in metres.
 @export var fltCloudTop: float = 6600.0
 ## Distances are stored in R8 covering -range..+range metres.
 @export var fltSdfRange: float = 2500.0
@@ -47,9 +53,11 @@ extends Resource
 @export var intVisualSdfByteArray: PackedByteArray
 
 @export_group("Detail noise")
+## Voxels along each side of the two detail noise cubes.
 @export var intDetailSize: int = 64
-## L8 bytes for the low-frequency (billow) and high-frequency (wisp) noise.
+## L8 bytes for the low-frequency (billow) noise.
 @export var intDetailLowByteArray: PackedByteArray
+## L8 bytes for the high-frequency (wisp) noise.
 @export var intDetailHighByteArray: PackedByteArray
 
 var resShapeTexture: ImageTexture3D

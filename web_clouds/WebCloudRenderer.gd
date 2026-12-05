@@ -10,9 +10,20 @@ extends Node
 ##
 ## If the data resource is not baked yet it bakes at runtime, spread across
 ## frames, and reports progress through bake_progress / bolReady.
+##
+## For a loading screen: wait for clouds_settled (or check bolSettled). It fires
+## once the clouds have finished forming: baked, rendered for a few frames so
+## temporal blending has settled, and faded in. get_forming_progress() gives 0..1
+## for a progress bar, and skip_fade() finishes a fade at once when nobody can see it.
 
+## Emitted during a runtime bake: the stage name and its progress 0..1.
 signal bake_progress(strStage: String, fltProgress: float)
+## Emitted once the data is baked and the render nodes exist (clouds start drawing).
 signal ready_to_render
+## Emitted once, when the clouds have finished forming: baked, drawn for at least
+## intFadeDelayFrames frames and the startup fade-in complete. Check bolSettled
+## first if you connect late.
+signal clouds_settled
 ## Emitted when a fade (fade_in, fade_out or the startup fade) reaches its target.
 signal fade_finished(fltOpacity: float)
 
@@ -30,12 +41,14 @@ enum Quality { LOW, MEDIUM, HIGH }
 @export var strBakeSavePath: String = "res://web_clouds/baked/web_cloud_data.res"
 
 @export_group("Quality")
+## Ray march quality: steps per pixel (64 / 96 / 144) and shadow steps.
 @export var intQuality: Quality = Quality.MEDIUM:
 	set(value):
 		intQuality = value
 		_apply_quality()
 ## Cloud pass resolution relative to the screen.
 @export_range(0.2, 1.0, 0.05) var fltResolutionScale: float = 0.5
+## Blend with last frame (reprojected) for smooth, low-noise clouds.
 @export var bolTemporal: bool = true
 ## Store colour in half-float viewports (WebGL 2 needs EXT_color_buffer_half_float,
 ## available on practically all desktop browsers). Off = 8-bit with scaled colour.
@@ -59,10 +72,15 @@ enum Quality { LOW, MEDIUM, HIGH }
 @export var bolDebugSteps: bool = false
 
 @export_group("Look")
+## How quickly light is absorbed inside a cloud (higher = denser, darker cores).
 @export_range(0.0, 0.2, 0.001) var fltExtinction: float = 0.035
+## How much the detail noise eats into the base shape (higher = wispier clouds).
 @export_range(0.0, 1.0) var fltErosion: float = 0.6
+## Extra erosion at cloud edges, for ragged rims.
 @export_range(0.0, 1.0) var fltEdgeErosion: float = 0.35
+## Brightness of direct sunlight on the clouds.
 @export var fltSunIntensity: float = 16.0
+## Brightness of sky (ambient) light on the clouds.
 @export var fltAmbientIntensity: float = 0.75
 ## The sun's light_energy that counts as full daylight. A sun at half this
 ## energy lights the clouds half as much (and the sky/ambient darken with it).
@@ -70,7 +88,9 @@ enum Quality { LOW, MEDIUM, HIGH }
 ## Ambient light left on the clouds when the sun is down or at zero energy
 ## (moon and starlight), as a fraction of daytime ambient.
 @export_range(0.0, 1.0) var fltNightAmbient: float = 0.04
+## Furthest distance clouds are drawn, in metres.
 @export var fltMaxDistance: float = 45000.0
+## Distance over which far clouds fade toward the horizon colour, in metres.
 @export var fltFogDistance: float = 30000.0
 ## Slow drift of the detail noise, metres per second.
 @export var vc3Wind: Vector3 = Vector3(6.0, 0.0, 2.0)
@@ -78,6 +98,8 @@ enum Quality { LOW, MEDIUM, HIGH }
 @export var resSkyMaterial: ProceduralSkyMaterial
 
 var bolReady: bool = false
+## True once clouds_settled has fired: the clouds look finished.
+var bolSettled: bool = false
 var strBakeStage: String = ""
 var fltBakeProgress: float = 0.0
 ## Last frame's settings, for HUDs.
@@ -100,6 +122,7 @@ var fltOpacity: float = 0.0
 var _fltFadeTarget: float = 1.0
 var _fltFadeSeconds: float = 2.5
 var _bolFading: bool = false
+var _bolSkipStartupFade: bool = false
 var _intLightSteps: int = 5
 var _fltStepBase: float = 70.0
 
@@ -115,7 +138,7 @@ func _ready() -> void:
 	_apply_quality()
 	# Start invisible and fade in once the first few frames have rendered.
 	fltOpacity = 0.0 if fltFadeInSeconds > 0.0 else 1.0
-	fade_to(1.0, fltFadeInSeconds)
+	fade_to(1.0, 0.0 if _bolSkipStartupFade else fltFadeInSeconds)
 	bolReady = true
 	print("[WebClouds] Renderer ready: quality %s, scale %.2f, HDR storage %s" % [Quality.keys()[intQuality], fltResolutionScale, bolHdrStorage])
 	ready_to_render.emit()
@@ -234,6 +257,32 @@ func _update_fade(fltDelta: float) -> void:
 		_bolFading = false
 		print("[WebClouds] Fade finished at opacity %.2f" % fltOpacity)
 		fade_finished.emit(fltOpacity)
+		if not bolSettled:
+			bolSettled = true
+			print("[WebClouds] Clouds settled after %d frames" % (_intFrame + 1))
+			clouds_settled.emit()
+
+
+## Finish the current fade at once (it still waits for intFadeDelayFrames, so
+## the first visible frame is smooth). For a loading screen covering the view:
+## the clouds are complete when it lifts instead of still fading in.
+func skip_fade() -> void:
+	if _bolFading:
+		_fltFadeSeconds = 0.0
+	if not bolReady:
+		# Called before the startup fade has begun: it will start finished.
+		_bolSkipStartupFade = true
+
+
+## How far the clouds are through forming, 0..1, for a progress bar: the bake
+## (if one runs) up to 0.8, then the startup frames and fade-in up to 1.
+func get_forming_progress() -> float:
+	if bolSettled:
+		return 1.0
+	if not bolReady:
+		return 0.8 * fltBakeProgress
+	var fltFrames := float(mini(_intFrame, intFadeDelayFrames)) / float(maxi(intFadeDelayFrames, 1))
+	return 0.8 + 0.1 * fltFrames + 0.1 * fltOpacity
 
 
 func reset_history() -> void:

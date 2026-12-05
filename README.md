@@ -51,6 +51,17 @@ The composite quad is created at runtime and draws last (render priority max).
 
 The clouds fade in when they're ready instead of popping in: `fltFadeInSeconds` (default 2.5, 0 = off) after `intFadeDelayFrames` frames. Call `fade_in(seconds)`, `fade_out(seconds)` or `fade_to(opacity, seconds)` at any time; `fade_finished` fires when a fade completes.
 
+### Waiting for the clouds behind a loading screen
+
+`clouds_settled` fires once, when the clouds have finished forming: baked (at runtime if needed), drawn for `intFadeDelayFrames` frames so temporal blending has settled, and the startup fade-in complete. `bolSettled` says the same for code that connects late. `get_forming_progress()` returns 0..1 for a progress bar, and `skip_fade()` finishes the fade at once when the view is covered anyway.
+
+```gdscript
+if not nodClouds.bolSettled:
+	nodClouds.skip_fade()            # nobody can see it, so don't wait out the fade
+	await nodClouds.clouds_settled
+hide_loading_screen()
+```
+
 ### Gameplay queries (CPU, cheap)
 
 ```gdscript
