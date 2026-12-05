@@ -1,0 +1,60 @@
+extends Camera3D
+## Simple fly camera. Click or right-drag to look (click captures the mouse,
+## Esc releases it), WASD to move, Q/E down/up, Shift fast, wheel = speed.
+
+@export var fltSpeed: float = 220.0
+@export var fltMouseSensitivity: float = 0.0025
+
+var fltYaw: float = 0.0
+var fltPitch: float = 0.0
+
+
+func _ready() -> void:
+	fltYaw = rotation.y
+	fltPitch = rotation.x
+
+
+func _unhandled_input(objEvent: InputEvent) -> void:
+	if objEvent is InputEventMouseButton:
+		var objButton := objEvent as InputEventMouseButton
+		if objButton.pressed and objButton.button_index == MOUSE_BUTTON_LEFT:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		elif objButton.pressed and objButton.button_index == MOUSE_BUTTON_WHEEL_UP:
+			fltSpeed = minf(fltSpeed * 1.25, 20000.0)
+		elif objButton.pressed and objButton.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			fltSpeed = maxf(fltSpeed / 1.25, 5.0)
+	elif objEvent is InputEventMouseMotion:
+		var objMotion := objEvent as InputEventMouseMotion
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+			fltYaw -= objMotion.relative.x * fltMouseSensitivity
+			fltPitch = clampf(fltPitch - objMotion.relative.y * fltMouseSensitivity, -1.5, 1.5)
+			rotation = Vector3(fltPitch, fltYaw, 0.0)
+	elif objEvent is InputEventKey and objEvent.pressed and objEvent.keycode == KEY_ESCAPE:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func look_from(vc3From: Vector3, vc3Target: Vector3) -> void:
+	global_position = vc3From
+	look_at(vc3Target, Vector3.UP)
+	fltYaw = rotation.y
+	fltPitch = rotation.x
+
+
+func _process(fltDelta: float) -> void:
+	var vc3Move := Vector3.ZERO
+	if Input.is_key_pressed(KEY_W):
+		vc3Move.z -= 1.0
+	if Input.is_key_pressed(KEY_S):
+		vc3Move.z += 1.0
+	if Input.is_key_pressed(KEY_A):
+		vc3Move.x -= 1.0
+	if Input.is_key_pressed(KEY_D):
+		vc3Move.x += 1.0
+	if Input.is_key_pressed(KEY_E):
+		vc3Move.y += 1.0
+	if Input.is_key_pressed(KEY_Q):
+		vc3Move.y -= 1.0
+	if vc3Move == Vector3.ZERO:
+		return
+	var fltBoost := 5.0 if Input.is_key_pressed(KEY_SHIFT) else 1.0
+	global_position += global_transform.basis * vc3Move.normalized() * fltSpeed * fltBoost * fltDelta

@@ -1,0 +1,294 @@
+class_name WebCloudRenderer
+extends Node
+## Web-safe volumetric clouds for the Compatibility renderer (WebGL 2).
+##
+## Add to a scene, point it at a Camera3D and a WebCloudData resource. It
+## creates two reduced-resolution SubViewports that take turns (one renders the
+## clouds this frame, the other holds last frame for temporal blending) and a
+## full-screen composite quad that draws the clouds into the 3D scene, hidden
+## or fogged by meshes using the rough cloud depth.
+##
+## If the data resource is not baked yet it bakes at runtime, spread across
+## frames, and reports progress through bake_progress / bolReady.
+
+signal bake_progress(strStage: String, fltProgress: float)
+signal ready_to_render
+
+enum Quality { LOW, MEDIUM, HIGH }
+
+## Camera to render clouds for. Leave empty to follow the viewport's active
+## camera (re-checked every frame, so switching cameras works).
+@export var nodCamera: Camera3D
+## Optional sun: its direction and colour drive the cloud lighting.
+@export var nodSun: DirectionalLight3D
+## Baked data. If empty or unbaked, a bake runs at startup.
+@export var resCloudData: WebCloudData
+## Where a runtime bake is saved when running from the editor (empty = don't save).
+@export var strBakeSavePath: String = "res://web_clouds/baked/web_cloud_data.res"
+
+@export_group("Quality")
+@export var intQuality: Quality = Quality.MEDIUM:
+	set(value):
+		intQuality = value
+		_apply_quality()
+## Cloud pass resolution relative to the screen.
+@export_range(0.2, 1.0, 0.05) var fltResolutionScale: float = 0.5
+@export var bolTemporal: bool = true
+## Store colour in half-float viewports (WebGL 2 needs EXT_color_buffer_half_float,
+## available on practically all desktop browsers). Off = 8-bit with scaled colour.
+@export var bolHdrStorage: bool = true
+
+@export_group("Depth")
+## Soft: meshes fog in as they sink into a cloud. Hard: cloud entry depth cuts.
+@export var bolSoftDepth: bool = true
+
+@export_group("Debug")
+## Off = fixed-step march with no empty-space skipping, to measure the SDF's benefit.
+@export var bolUseSdf: bool = true
+## Show the per-pixel step count instead of clouds (blue = few, yellow = many, red = hit the cap).
+@export var bolDebugSteps: bool = false
+
+@export_group("Look")
+@export_range(0.0, 0.2, 0.001) var fltExtinction: float = 0.035
+@export_range(0.0, 1.0) var fltErosion: float = 0.6
+@export_range(0.0, 1.0) var fltEdgeErosion: float = 0.35
+@export var fltSunIntensity: float = 16.0
+@export var fltAmbientIntensity: float = 0.75
+@export var fltMaxDistance: float = 45000.0
+@export var fltFogDistance: float = 30000.0
+## Slow drift of the detail noise, metres per second.
+@export var vc3Wind: Vector3 = Vector3(6.0, 0.0, 2.0)
+## If set, the sky colours follow the same sun so clouds and sky agree.
+@export var resSkyMaterial: ProceduralSkyMaterial
+
+var bolReady: bool = false
+var strBakeStage: String = ""
+var fltBakeProgress: float = 0.0
+## Last frame's settings, for HUDs.
+var vc2iCloudSize: Vector2i = Vector2i.ZERO
+var intMaxSteps: int = 96
+
+var _nodViewportArray: Array[SubViewport] = []
+var _resMarchMaterialArray: Array[ShaderMaterial] = []
+var _nodComposite: MeshInstance3D
+var _resCompositeMaterial: ShaderMaterial
+var _intFrame: int = 0
+var _bolHistoryValid: bool = false
+var _matPrevViewProj: Projection = Projection.IDENTITY
+var _vc3PrevCamPos: Vector3 = Vector3.ZERO
+var _vc3DetailOffset: Vector3 = Vector3.ZERO
+var _nodLastCamera: Camera3D
+var _intLightSteps: int = 5
+var _fltStepBase: float = 70.0
+
+
+func _ready() -> void:
+	# Run after cameras and controllers have moved this frame.
+	process_priority = 1000
+	if resCloudData == null:
+		resCloudData = WebCloudData.new()
+	if not resCloudData.is_baked():
+		await _bake_at_runtime()
+	_build_nodes()
+	_apply_quality()
+	bolReady = true
+	print("[WebClouds] Renderer ready: quality %s, scale %.2f, HDR storage %s" % [Quality.keys()[intQuality], fltResolutionScale, bolHdrStorage])
+	ready_to_render.emit()
+
+
+func _bake_at_runtime() -> void:
+	var resBaker := WebCloudBaker.new(get_tree(), 12)
+	resBaker.progress_changed.connect(_on_bake_progress)
+	await resBaker.bake(resCloudData)
+	if strBakeSavePath != "" and OS.has_feature("editor"):
+		var intError := ResourceSaver.save(resCloudData, strBakeSavePath, ResourceSaver.FLAG_COMPRESS)
+		print("[WebClouds] Saved bake to %s (error %d)" % [strBakeSavePath, intError])
+
+
+func _on_bake_progress(strStage: String, fltProgress: float) -> void:
+	strBakeStage = strStage
+	fltBakeProgress = fltProgress
+	bake_progress.emit(strStage, fltProgress)
+
+
+func _build_nodes() -> void:
+	var resMarchShader: Shader = load("res://web_clouds/shaders/web_cloud_march.gdshader")
+	for intIndex in 2:
+		var nodViewport := SubViewport.new()
+		nodViewport.name = "CloudViewport%d" % intIndex
+		nodViewport.transparent_bg = true
+		nodViewport.use_hdr_2d = bolHdrStorage
+		nodViewport.disable_3d = true
+		nodViewport.render_target_clear_mode = SubViewport.CLEAR_MODE_NEVER
+		nodViewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		nodViewport.size = Vector2i(8, 8)
+		var nodRect := ColorRect.new()
+		nodRect.name = "MarchRect"
+		nodRect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		var resMaterial := ShaderMaterial.new()
+		resMaterial.shader = resMarchShader
+		resMaterial.set_shader_parameter("texShape", resCloudData.get_shape_texture())
+		resMaterial.set_shader_parameter("texDetailLow", resCloudData.get_detail_low_texture())
+		resMaterial.set_shader_parameter("texDetailHigh", resCloudData.get_detail_high_texture())
+		nodRect.material = resMaterial
+		nodViewport.add_child(nodRect)
+		add_child(nodViewport)
+		_nodViewportArray.append(nodViewport)
+		_resMarchMaterialArray.append(resMaterial)
+	# Each viewport reads the other as history.
+	_resMarchMaterialArray[0].set_shader_parameter("texHistory", _nodViewportArray[1].get_texture())
+	_resMarchMaterialArray[1].set_shader_parameter("texHistory", _nodViewportArray[0].get_texture())
+
+	_resCompositeMaterial = ShaderMaterial.new()
+	_resCompositeMaterial.shader = load("res://web_clouds/shaders/web_cloud_composite.gdshader")
+	_resCompositeMaterial.render_priority = Material.RENDER_PRIORITY_MAX
+	var resQuad := QuadMesh.new()
+	resQuad.size = Vector2(2.0, 2.0)
+	_nodComposite = MeshInstance3D.new()
+	_nodComposite.name = "CloudComposite"
+	_nodComposite.mesh = resQuad
+	_nodComposite.material_override = _resCompositeMaterial
+	_nodComposite.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_nodComposite.custom_aabb = AABB(Vector3(-1.0e6, -1.0e6, -1.0e6), Vector3(2.0e6, 2.0e6, 2.0e6))
+	_nodComposite.extra_cull_margin = 16384.0
+	add_child(_nodComposite)
+
+
+func _apply_quality() -> void:
+	match intQuality:
+		Quality.LOW:
+			intMaxSteps = 64
+			_intLightSteps = 3
+			_fltStepBase = 110.0
+		Quality.MEDIUM:
+			intMaxSteps = 96
+			_intLightSteps = 4
+			_fltStepBase = 80.0
+		Quality.HIGH:
+			intMaxSteps = 144
+			_intLightSteps = 6
+			_fltStepBase = 55.0
+	_bolHistoryValid = false
+
+
+## The camera the clouds are drawn for: nodCamera if set, otherwise the
+## viewport's current Camera3D.
+func get_render_camera() -> Camera3D:
+	if nodCamera != null and is_instance_valid(nodCamera):
+		return nodCamera
+	return get_viewport().get_camera_3d()
+
+
+func reset_history() -> void:
+	_bolHistoryValid = false
+
+
+func _process(fltDelta: float) -> void:
+	if not bolReady:
+		return
+	var nodActiveCamera := get_render_camera()
+	if nodActiveCamera == null:
+		return
+	if nodActiveCamera != _nodLastCamera:
+		# A different camera: last frame's clouds no longer line up.
+		print("[WebClouds] Rendering clouds for camera %s%s" % [nodActiveCamera.get_path(), "" if nodActiveCamera == nodCamera else " (active camera)"])
+		_nodLastCamera = nodActiveCamera
+		_bolHistoryValid = false
+	var vc2iScreen := get_viewport().get_visible_rect().size
+	var vc2iWanted := Vector2i(maxi(roundi(vc2iScreen.x * fltResolutionScale), 16), maxi(roundi(vc2iScreen.y * fltResolutionScale), 16))
+	if vc2iWanted != vc2iCloudSize:
+		vc2iCloudSize = vc2iWanted
+		for nodViewport in _nodViewportArray:
+			nodViewport.size = Vector2i(vc2iCloudSize.x * 2, vc2iCloudSize.y)
+		_bolHistoryValid = false
+
+	_vc3DetailOffset += vc3Wind * fltDelta
+	var intCurrent := _intFrame % 2
+	var nodViewport := _nodViewportArray[intCurrent]
+	var resMaterial := _resMarchMaterialArray[intCurrent]
+
+	var trnCam := nodActiveCamera.global_transform
+	var matProjection := nodActiveCamera.get_camera_projection()
+	var matViewProj := matProjection * Projection(trnCam.affine_inverse())
+
+	resMaterial.set_shader_parameter("fltTileSize", resCloudData.fltTileSize)
+	resMaterial.set_shader_parameter("fltCloudBottom", resCloudData.fltCloudBottom)
+	resMaterial.set_shader_parameter("fltCloudTop", resCloudData.fltCloudTop)
+	resMaterial.set_shader_parameter("fltShapeSizeY", float(resCloudData.intSizeY))
+	resMaterial.set_shader_parameter("fltSdfRange", resCloudData.fltSdfRange)
+	resMaterial.set_shader_parameter("fltSdfMargin", resCloudData.get_sdf_margin())
+	resMaterial.set_shader_parameter("vc3CamPos", trnCam.origin)
+	resMaterial.set_shader_parameter("matCamBasis", trnCam.basis)
+	resMaterial.set_shader_parameter("matInvProjection", matProjection.inverse())
+	resMaterial.set_shader_parameter("matPrevViewProj", _matPrevViewProj)
+	resMaterial.set_shader_parameter("vc3PrevCamPos", _vc3PrevCamPos)
+	resMaterial.set_shader_parameter("intFrame", _intFrame)
+	resMaterial.set_shader_parameter("bolHistoryValid", bolTemporal and _bolHistoryValid)
+	resMaterial.set_shader_parameter("intMaxSteps", intMaxSteps)
+	resMaterial.set_shader_parameter("intLightSteps", _intLightSteps)
+	resMaterial.set_shader_parameter("fltStepBase", _fltStepBase)
+	resMaterial.set_shader_parameter("fltExtinction", fltExtinction)
+	resMaterial.set_shader_parameter("fltErosion", fltErosion)
+	resMaterial.set_shader_parameter("fltEdgeErosion", fltEdgeErosion)
+	resMaterial.set_shader_parameter("fltMaxDistance", fltMaxDistance)
+	resMaterial.set_shader_parameter("fltFogDistance", fltFogDistance)
+	resMaterial.set_shader_parameter("vc3DetailOffset", _vc3DetailOffset)
+	resMaterial.set_shader_parameter("fltColorEncode", 1.0 if bolHdrStorage else 0.25)
+	resMaterial.set_shader_parameter("bolUseSdf", bolUseSdf)
+	resMaterial.set_shader_parameter("bolDebugSteps", bolDebugSteps)
+	_apply_lighting(resMaterial)
+
+	nodViewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+	_resCompositeMaterial.set_shader_parameter("texCloud", nodViewport.get_texture())
+	_resCompositeMaterial.set_shader_parameter("fltColorDecode", 1.0 if bolHdrStorage else 4.0)
+	_resCompositeMaterial.set_shader_parameter("fltCameraFar", nodActiveCamera.far)
+	_resCompositeMaterial.set_shader_parameter("bolSoftDepth", bolSoftDepth)
+
+	_matPrevViewProj = matViewProj
+	_vc3PrevCamPos = trnCam.origin
+	_bolHistoryValid = true
+	_intFrame += 1
+
+
+## Sun direction and sky colours from the sun light (or a default high sun).
+func _apply_lighting(resMaterial: ShaderMaterial) -> void:
+	var vc3SunDir := Vector3(0.4, 0.55, 0.3).normalized()
+	var colSun := Color(1.0, 0.97, 0.92)
+	if nodSun != null:
+		vc3SunDir = nodSun.global_transform.basis.z.normalized()
+		colSun = nodSun.light_color
+	var fltElevation := vc3SunDir.y
+	# Warmer, dimmer sun near the horizon; fades out below it.
+	var fltDay := smoothstep(-0.12, 0.1, fltElevation)
+	var colWarm := Color(1.0, 0.55, 0.3).lerp(Color(1.0, 0.96, 0.9), smoothstep(0.0, 0.45, fltElevation))
+	var vc3Sun := Vector3(colSun.r * colWarm.r, colSun.g * colWarm.g, colSun.b * colWarm.b) * fltSunIntensity * fltDay
+	var colSkyTop := Color(0.36, 0.55, 0.95).lerp(Color(0.12, 0.16, 0.3), 1.0 - fltDay)
+	var colHorizon := Color(0.72, 0.8, 0.92).lerp(Color(1.0, 0.62, 0.42), (1.0 - smoothstep(0.05, 0.35, fltElevation)) * fltDay)
+	colHorizon = colHorizon.lerp(Color(0.1, 0.12, 0.2), 1.0 - fltDay)
+	var colAmbientBottom := colHorizon.lerp(Color(0.22, 0.24, 0.3), 0.6)
+	var fltAmbient := fltAmbientIntensity * lerpf(0.15, 1.0, fltDay)
+	resMaterial.set_shader_parameter("vc3SunDir", vc3SunDir)
+	resMaterial.set_shader_parameter("vc3SunColor", vc3Sun)
+	resMaterial.set_shader_parameter("vc3AmbientTop", Vector3(colSkyTop.r, colSkyTop.g, colSkyTop.b) * fltAmbient)
+	resMaterial.set_shader_parameter("vc3AmbientBottom", Vector3(colAmbientBottom.r, colAmbientBottom.g, colAmbientBottom.b) * fltAmbient)
+	resMaterial.set_shader_parameter("vc3HorizonColor", Vector3(colHorizon.r, colHorizon.g, colHorizon.b) * lerpf(0.2, 1.0, fltDay))
+	if resSkyMaterial != null:
+		resSkyMaterial.sky_top_color = colSkyTop
+		resSkyMaterial.sky_horizon_color = colHorizon
+		resSkyMaterial.ground_horizon_color = colHorizon
+		resSkyMaterial.ground_bottom_color = colSkyTop.lerp(colHorizon, 0.5).darkened(0.35)
+
+
+# ---------------------------------------------------------------------------
+# Gameplay queries (CPU, base shape; cheap enough to call every frame).
+# ---------------------------------------------------------------------------
+
+## Signed distance in metres to the nearest cloud (negative inside).
+func get_cloud_distance(vc3WorldPos: Vector3) -> float:
+	return resCloudData.get_signed_distance(vc3WorldPos) if resCloudData else 1.0e9
+
+
+## Base cloud density 0..1 at a world position.
+func get_cloud_density(vc3WorldPos: Vector3) -> float:
+	return resCloudData.get_density(vc3WorldPos) if resCloudData else 0.0

@@ -1,0 +1,20 @@
+; Engine configuration file.
+config_version=5
+
+[application]
+
+config/name="WebClouds"
+config/description="Web-safe volumetric clouds for Godot's Compatibility renderer: SDF sphere tracing, reduced-resolution raymarch, temporal blending, depth-aware compositing."
+run/main_scene="res://demo/web_cloud_demo.tscn"
+config/features=PackedStringArray("4.8", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true

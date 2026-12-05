@@ -1,0 +1,31 @@
+extends SceneTree
+## Offline bake: godot --headless --path <project> --script res://tools/bake_clouds.gd -- [seed]
+## Writes res://web_clouds/baked/web_cloud_data.res
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var strArgArray := OS.get_cmdline_user_args()
+	var resData := WebCloudData.new()
+	if strArgArray.size() > 0:
+		resData.intSeed = int(strArgArray[0])
+	var resBaker := WebCloudBaker.new(null, 0)
+	await resBaker.bake(resData)
+	_report(resData)
+	var strPath := "res://web_clouds/baked/web_cloud_data.res"
+	var intError := ResourceSaver.save(resData, strPath, ResourceSaver.FLAG_COMPRESS)
+	print("[WebClouds] Saved %s (error %d)" % [strPath, intError])
+	quit()
+
+
+func _report(resData: WebCloudData) -> void:
+	var intHistArray := PackedInt32Array()
+	intHistArray.resize(8)
+	var intCount := resData.intShapeByteArray.size() / 2
+	for intIndex in intCount:
+		intHistArray[resData.intShapeByteArray[intIndex * 2] / 32] += 1
+	print("[WebClouds] SDF byte histogram (8 bins, 127 = surface): ", intHistArray)
+	for vc3Probe in [Vector3(5000, 1500, 5000), Vector3(12000, 2500, 3000), Vector3(0, 8000, 0)]:
+		print("[WebClouds] probe %s: distance %.0f m, density %.2f" % [vc3Probe, resData.get_signed_distance(vc3Probe), resData.get_density(vc3Probe)])

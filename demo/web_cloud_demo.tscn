@@ -1,0 +1,60 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://demo/WebCloudDemo.gd" id="1_demo"]
+[ext_resource type="Script" path="res://demo/FlyCamera.gd" id="2_fly"]
+[ext_resource type="Script" path="res://web_clouds/WebCloudRenderer.gd" id="3_clouds"]
+[ext_resource type="Resource" path="res://web_clouds/baked/web_cloud_data.res" id="4_data"]
+
+[sub_resource type="ProceduralSkyMaterial" id="Sky_mat"]
+sky_top_color = Color(0.36, 0.55, 0.95, 1)
+sky_horizon_color = Color(0.72, 0.8, 0.92, 1)
+ground_bottom_color = Color(0.2, 0.22, 0.27, 1)
+ground_horizon_color = Color(0.72, 0.8, 0.92, 1)
+sun_angle_max = 8.0
+
+[sub_resource type="Sky" id="Sky_1"]
+sky_material = SubResource("Sky_mat")
+
+[sub_resource type="Environment" id="Env_1"]
+background_mode = 2
+sky = SubResource("Sky_1")
+ambient_light_source = 3
+ambient_light_energy = 0.8
+tonemap_mode = 2
+tonemap_exposure = 0.9
+
+[node name="WebCloudDemo" type="Node3D"]
+script = ExtResource("1_demo")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Env_1")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.7, 0.7, 0, -0.7, 0.7, 0, 0, 0)
+light_color = Color(1, 0.97, 0.92, 1)
+
+[node name="FlyCamera" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2300, 0)
+near = 0.5
+far = 30000.0
+script = ExtResource("2_fly")
+
+[node name="WebCloudRenderer" type="Node" parent="." node_paths=PackedStringArray("nodCamera", "nodSun")]
+script = ExtResource("3_clouds")
+nodCamera = NodePath("../FlyCamera")
+nodSun = NodePath("../Sun")
+resCloudData = ExtResource("4_data")
+resSkyMaterial = SubResource("Sky_mat")
+
+[node name="Hud" type="CanvasLayer" parent="."]
+
+[node name="HudLabel" type="Label" parent="Hud"]
+offset_left = 12.0
+offset_top = 10.0
+offset_right = 1200.0
+offset_bottom = 110.0
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 0.8)
+theme_override_constants/outline_size = 4
+theme_override_font_sizes/font_size = 14
+text = "WebClouds"

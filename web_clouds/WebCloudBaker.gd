@@ -1,0 +1,430 @@
+class_name WebCloudBaker
+extends RefCounted
+## Bakes a WebCloudData: scatters cloud blobs from a seed, splats them into a
+## base density volume, builds a periodic signed distance field with a
+## separable exact Euclidean distance transform, and generates tileable detail
+## noise.
+##
+## Runs as a coroutine: pass a SceneTree and a frame budget so it yields every
+## few milliseconds (needed on single-threaded web exports, where a long loop
+## would freeze the page). Pass no tree to run in one go (offline baking).
+
+signal progress_changed(strStage: String, fltProgress: float)
+
+const fltBig := 1.0e20
+
+var nodTree: SceneTree
+## Milliseconds of work per frame before yielding (0 = never yield).
+var intFrameBudgetMsec: int = 12
+var strStage: String = ""
+var fltProgress: float = 0.0
+
+var _intLastYieldMsec: int = 0
+var _intLastLogMsec: int = 0
+
+
+func _init(nodSceneTree: SceneTree = null, intBudgetMsec: int = 12) -> void:
+	nodTree = nodSceneTree
+	intFrameBudgetMsec = intBudgetMsec
+
+
+## Fills resData in place. Await it: `await resBaker.bake(resData)`.
+func bake(resData: WebCloudData) -> void:
+	var intStartMsec := Time.get_ticks_msec()
+	_intLastYieldMsec = intStartMsec
+	var intCount := resData.intSizeX * resData.intSizeY * resData.intSizeZ
+	print("[WebClouds] Bake start: seed %d, volume %dx%dx%d (%d voxels), tile %.0f m" % [resData.intSeed, resData.intSizeX, resData.intSizeY, resData.intSizeZ, intCount, resData.fltTileSize])
+
+	var fltFieldArray := PackedFloat32Array()
+	fltFieldArray.resize(intCount)
+	fltFieldArray.fill(0.0)
+
+	await _scatter_and_splat(resData, fltFieldArray)
+	await _add_deck(resData, fltFieldArray)
+	await _build_sdf(resData, fltFieldArray)
+	await _build_detail_noise(resData)
+
+	resData.resShapeTexture = null
+	resData.resDetailLowTexture = null
+	resData.resDetailHighTexture = null
+	_set_progress("Done", 1.0, true)
+	print("[WebClouds] Bake finished in %.1f s" % ((Time.get_ticks_msec() - intStartMsec) / 1000.0))
+
+
+# ---------------------------------------------------------------------------
+# Stage 1: cloud blobs
+# ---------------------------------------------------------------------------
+
+func _scatter_and_splat(resData: WebCloudData, fltFieldArray: PackedFloat32Array) -> void:
+	_set_progress("Scattering cloud points", 0.0, true)
+	var resRng := RandomNumberGenerator.new()
+	resRng.seed = resData.intSeed
+
+	# Seamless coverage map decides where clouds may grow (period ~8 km).
+	var resNoise := FastNoiseLite.new()
+	resNoise.seed = resData.intSeed
+	resNoise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	resNoise.frequency = 0.02
+	resNoise.fractal_octaves = 3
+	var imgCoverage := resNoise.get_seamless_image(128, 128)
+
+	# Each sphere: Vector4(x, y, z, radius) plus its flat base height.
+	var vc4SphereArray: Array[Vector4] = []
+	var fltBaseArray: PackedFloat32Array = PackedFloat32Array()
+
+	var intClusterCount := roundi(lerpf(25.0, 150.0, resData.fltCoverage))
+	var intSmallCount := roundi(lerpf(60.0, 320.0, resData.fltCoverage))
+	var intTowerCount := 0
+	for intCluster in intClusterCount + intSmallCount:
+		var bolSmall := intCluster >= intClusterCount
+		var vc2Pos := _pick_position(resData, resRng, imgCoverage)
+		var fltBaseY := resData.fltCumulusBase + resRng.randf() * resData.fltCumulusBaseVariation
+		if bolSmall:
+			var fltSmallRadius := resRng.randf_range(220.0, 520.0)
+			for intLump in resRng.randi_range(1, 3):
+				var vc2Offset := Vector2(resRng.randf_range(-1.0, 1.0), resRng.randf_range(-1.0, 1.0)) * fltSmallRadius * 0.7
+				var fltR := fltSmallRadius * resRng.randf_range(0.6, 1.0)
+				vc4SphereArray.append(Vector4(vc2Pos.x + vc2Offset.x, fltBaseY + fltR * 0.45, vc2Pos.y + vc2Offset.y, fltR))
+				fltBaseArray.append(fltBaseY)
+			continue
+		var fltRadius := resRng.randf_range(500.0, 1400.0)
+		# Main body, then lumps around and on top (cauliflower).
+		vc4SphereArray.append(Vector4(vc2Pos.x, fltBaseY + fltRadius * 0.5, vc2Pos.y, fltRadius))
+		fltBaseArray.append(fltBaseY)
+		for intLump in resRng.randi_range(6, 12):
+			var fltAngle := resRng.randf() * TAU
+			var fltDist := fltRadius * resRng.randf_range(0.3, 0.95)
+			var fltR := fltRadius * resRng.randf_range(0.35, 0.7)
+			# Lumps near the middle sit higher: a domed, cauliflower top.
+			var fltLift := (1.0 - fltDist / fltRadius) * fltRadius * resRng.randf_range(0.4, 0.9)
+			var fltY := fltBaseY + fltR * 0.55 + fltLift
+			vc4SphereArray.append(Vector4(vc2Pos.x + cos(fltAngle) * fltDist, fltY, vc2Pos.y + sin(fltAngle) * fltDist, fltR))
+			fltBaseArray.append(fltBaseY)
+		# Some clusters grow into towers: a wide column built from lumpy levels.
+		if resRng.randf() < resData.fltTowerChance:
+			intTowerCount += 1
+			var vc3Top := Vector3(vc2Pos.x, fltBaseY + fltRadius * 0.7, vc2Pos.y)
+			var fltR := fltRadius * 0.9
+			for intLevel in resRng.randi_range(4, 9):
+				vc3Top += Vector3(resRng.randf_range(-0.2, 0.2) * fltR, fltR * resRng.randf_range(0.55, 0.8), resRng.randf_range(-0.2, 0.2) * fltR)
+				if vc3Top.y + fltR > resData.fltCloudTop - 200.0:
+					break
+				vc4SphereArray.append(Vector4(vc3Top.x, vc3Top.y, vc3Top.z, fltR))
+				fltBaseArray.append(fltBaseY)
+				for intSide in resRng.randi_range(2, 4):
+					var fltAngle := resRng.randf() * TAU
+					var fltSideR := fltR * resRng.randf_range(0.5, 0.75)
+					var fltSideDist := fltR * resRng.randf_range(0.45, 0.75)
+					vc4SphereArray.append(Vector4(vc3Top.x + cos(fltAngle) * fltSideDist, vc3Top.y + resRng.randf_range(-0.3, 0.3) * fltR, vc3Top.z + sin(fltAngle) * fltSideDist, fltSideR))
+					fltBaseArray.append(fltBaseY)
+				fltR *= resRng.randf_range(0.86, 0.97)
+	print("[WebClouds]   %d clusters (%d towers), %d small cumulus, %d spheres" % [intClusterCount, intTowerCount, intSmallCount, vc4SphereArray.size()])
+
+	_set_progress("Building base density", 0.0, true)
+	for intSphere in vc4SphereArray.size():
+		_splat_sphere(resData, fltFieldArray, vc4SphereArray[intSphere], fltBaseArray[intSphere])
+		if intSphere % 16 == 0:
+			_set_progress("Building base density", float(intSphere) / vc4SphereArray.size())
+			await _maybe_yield()
+
+
+func _pick_position(resData: WebCloudData, resRng: RandomNumberGenerator, imgCoverage: Image) -> Vector2:
+	var vc2Best := Vector2.ZERO
+	for intTry in 24:
+		var vc2Pos := Vector2(resRng.randf(), resRng.randf())
+		vc2Best = vc2Pos
+		var fltCov := imgCoverage.get_pixel(int(vc2Pos.x * 127.99), int(vc2Pos.y * 127.99)).r
+		if resRng.randf() < smoothstep(0.3, 0.75, fltCov):
+			break
+	return vc2Best * resData.fltTileSize
+
+
+func _splat_sphere(resData: WebCloudData, fltFieldArray: PackedFloat32Array, vc4Sphere: Vector4, fltBaseY: float) -> void:
+	var vc3Voxel := resData.get_voxel_size()
+	var fltR := vc4Sphere.w
+	var intX0 := floori((vc4Sphere.x - fltR) / vc3Voxel.x)
+	var intX1 := ceili((vc4Sphere.x + fltR) / vc3Voxel.x)
+	var intZ0 := floori((vc4Sphere.z - fltR) / vc3Voxel.z)
+	var intZ1 := ceili((vc4Sphere.z + fltR) / vc3Voxel.z)
+	var intY0 := maxi(floori((maxf(vc4Sphere.y - fltR, fltBaseY) - resData.fltCloudBottom) / vc3Voxel.y), 0)
+	var intY1 := mini(ceili((vc4Sphere.y + fltR - resData.fltCloudBottom) / vc3Voxel.y), resData.intSizeY - 1)
+	var fltInvR := 1.0 / fltR
+	for intZ in range(intZ0, intZ1 + 1):
+		var fltDz := (intZ + 0.5) * vc3Voxel.z - vc4Sphere.z
+		var intZw := posmod(intZ, resData.intSizeZ)
+		for intY in range(intY0, intY1 + 1):
+			var fltY := resData.fltCloudBottom + (intY + 0.5) * vc3Voxel.y
+			if fltY < fltBaseY:
+				continue
+			var fltDy := fltY - vc4Sphere.y
+			# Flat cloud base: fade in over one voxel above the base height.
+			var fltBaseFade := minf((fltY - fltBaseY) / vc3Voxel.y, 1.0)
+			var intRow := (intZw * resData.intSizeY + intY) * resData.intSizeX
+			for intX in range(intX0, intX1 + 1):
+				var fltDx := (intX + 0.5) * vc3Voxel.x - vc4Sphere.x
+				var fltValue := (1.0 - sqrt(fltDx * fltDx + fltDy * fltDy + fltDz * fltDz) * fltInvR) * fltBaseFade
+				if fltValue <= 0.0:
+					continue
+				var intIndex := intRow + posmod(intX, resData.intSizeX)
+				if fltValue > fltFieldArray[intIndex]:
+					fltFieldArray[intIndex] = fltValue
+
+
+# ---------------------------------------------------------------------------
+# Stage 2: thin mid-level deck
+# ---------------------------------------------------------------------------
+
+func _add_deck(resData: WebCloudData, fltFieldArray: PackedFloat32Array) -> void:
+	if resData.fltDeckAmount <= 0.0:
+		return
+	_set_progress("Adding cloud deck", 0.0, true)
+	var resNoise := FastNoiseLite.new()
+	resNoise.seed = resData.intSeed + 101
+	resNoise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	resNoise.frequency = 0.035
+	resNoise.fractal_octaves = 4
+	var imgDeck := resNoise.get_seamless_image(resData.intSizeX, resData.intSizeZ)
+	var vc3Voxel := resData.get_voxel_size()
+	var fltThreshold := 1.0 - resData.fltDeckAmount
+	for intZ in resData.intSizeZ:
+		for intX in resData.intSizeX:
+			var fltCov := (imgDeck.get_pixel(intX, intZ).r - fltThreshold) / maxf(resData.fltDeckAmount, 0.01)
+			if fltCov <= 0.0:
+				continue
+			var fltThick := resData.fltDeckThickness * clampf(fltCov * 1.5, 0.0, 1.0)
+			var fltTop := resData.fltDeckBase + fltThick
+			for intY in resData.intSizeY:
+				var fltY := resData.fltCloudBottom + (intY + 0.5) * vc3Voxel.y
+				var fltInside := minf(fltY - resData.fltDeckBase, fltTop - fltY)
+				if fltInside <= -vc3Voxel.y:
+					continue
+				var fltValue := clampf(0.5 + fltInside / vc3Voxel.y, 0.0, 1.0) * clampf(fltCov * 2.0, 0.0, 0.7)
+				var intIndex := (intZ * resData.intSizeY + intY) * resData.intSizeX + intX
+				if fltValue > fltFieldArray[intIndex]:
+					fltFieldArray[intIndex] = fltValue
+		if intZ % 8 == 0:
+			_set_progress("Adding cloud deck", float(intZ) / resData.intSizeZ)
+			await _maybe_yield()
+
+
+# ---------------------------------------------------------------------------
+# Stage 3: signed distance field (exact EDT, Felzenszwalb & Huttenlocher)
+# ---------------------------------------------------------------------------
+
+func _build_sdf(resData: WebCloudData, fltFieldArray: PackedFloat32Array) -> void:
+	var intCount := fltFieldArray.size()
+	# Base density as stored (and as the shader sees it).
+	var fltDensityArray := PackedFloat32Array()
+	fltDensityArray.resize(intCount)
+	for intIndex in intCount:
+		fltDensityArray[intIndex] = clampf(fltFieldArray[intIndex] * 1.6, 0.0, 1.0)
+
+	# Conservative field: any density counts as cloud. Safe for sphere tracing
+	# because the shader's noise only erodes the base shape, never grows it.
+	var fltSkipArray := await _signed_distance(resData, fltDensityArray, 0.0, "skip SDF")
+	# Visual field: the surface where the eroded cloud usually becomes visible.
+	# CPU only (gameplay queries, placing things relative to clouds).
+	var fltVisualArray := await _signed_distance(resData, fltDensityArray, resData.fltVisualThreshold, "visual SDF")
+
+	_set_progress("Packing shape volume", 0.0, true)
+	var intByteArray := PackedByteArray()
+	intByteArray.resize(intCount * 2)
+	var intVisualByteArray := PackedByteArray()
+	intVisualByteArray.resize(intCount)
+	for intIndex in intCount:
+		intByteArray[intIndex * 2] = _encode_distance(fltSkipArray[intIndex], resData.fltSdfRange)
+		intByteArray[intIndex * 2 + 1] = clampi(roundi(fltDensityArray[intIndex] * 255.0), 0, 255)
+		intVisualByteArray[intIndex] = _encode_distance(fltVisualArray[intIndex], resData.fltSdfRange)
+	resData.intShapeByteArray = intByteArray
+	resData.intVisualSdfByteArray = intVisualByteArray
+
+
+func _encode_distance(fltSigned: float, fltRange: float) -> int:
+	return clampi(roundi((clampf(fltSigned / fltRange, -1.0, 1.0) * 0.5 + 0.5) * 255.0), 0, 255)
+
+
+## Signed distance (metres) to the surface density == fltThreshold: negative inside.
+func _signed_distance(resData: WebCloudData, fltDensityArray: PackedFloat32Array, fltThreshold: float, strName: String) -> PackedFloat32Array:
+	var intCount := fltDensityArray.size()
+	var vc3Voxel := resData.get_voxel_size()
+	# Squared distance to the nearest cloud voxel (outside) and to the nearest
+	# clear voxel (inside).
+	var fltOutsideArray := PackedFloat32Array()
+	var fltInsideArray := PackedFloat32Array()
+	fltOutsideArray.resize(intCount)
+	fltInsideArray.resize(intCount)
+	var intCloudVoxels := 0
+	for intIndex in intCount:
+		var bolCloud := fltDensityArray[intIndex] > fltThreshold
+		fltOutsideArray[intIndex] = 0.0 if bolCloud else fltBig
+		fltInsideArray[intIndex] = fltBig if bolCloud else 0.0
+		if bolCloud:
+			intCloudVoxels += 1
+	print("[WebClouds]   %s: %d cloud voxels of %d (%.1f%%)" % [strName, intCloudVoxels, intCount, 100.0 * intCloudVoxels / intCount])
+
+	# Wrap padding only needs to reach as far as the stored distance range.
+	var intPadX := mini(ceili(resData.fltSdfRange / vc3Voxel.x) + 1, resData.intSizeX)
+	var intPadZ := mini(ceili(resData.fltSdfRange / vc3Voxel.z) + 1, resData.intSizeZ)
+	var intPassIndex := 0
+	for fltDistArray in [fltOutsideArray, fltInsideArray]:
+		var strSide: String = "outside" if intPassIndex == 0 else "inside"
+		var bolInsideField := intPassIndex == 1
+		await _edt_pass(resData, fltDistArray, 0, intPadX, vc3Voxel.x, "%s %s: X pass" % [strName, strSide], bolInsideField)
+		await _edt_pass(resData, fltDistArray, 2, intPadZ, vc3Voxel.z, "%s %s: Z pass" % [strName, strSide], bolInsideField)
+		await _edt_pass(resData, fltDistArray, 1, 0, vc3Voxel.y, "%s %s: Y pass" % [strName, strSide], bolInsideField)
+		intPassIndex += 1
+
+	var fltSignedArray := PackedFloat32Array()
+	fltSignedArray.resize(intCount)
+	for intIndex in intCount:
+		fltSignedArray[intIndex] = sqrt(fltOutsideArray[intIndex]) - sqrt(fltInsideArray[intIndex])
+	return fltSignedArray
+
+
+## One separable EDT pass along an axis (0 = x, 1 = y, 2 = z) over every line.
+## X and Z wrap (periodic tile) using intPad voxels of padding; Y does not wrap,
+## and outside the slab counts as clear air (bolInsideField: the field measuring
+## distance to clear air, so the virtual end voxels are features).
+func _edt_pass(resData: WebCloudData, fltDistArray: PackedFloat32Array, intAxis: int, intPad: int, fltSpacing: float, strStageName: String, bolInsideField: bool) -> void:
+	_set_progress(strStageName, 0.0, true)
+	var intSizeArray := PackedInt32Array([resData.intSizeX, resData.intSizeY, resData.intSizeZ])
+	var intStrideArray := PackedInt32Array([1, resData.intSizeX, resData.intSizeX * resData.intSizeY])
+	var intN := intSizeArray[intAxis]
+	var intStride := intStrideArray[intAxis]
+	# The two other axes enumerate the lines.
+	var intAxisA := 1 if intAxis == 0 else 0
+	var intAxisB := 1 if intAxis == 2 else 2
+	var intLineCount := intSizeArray[intAxisA] * intSizeArray[intAxisB]
+	var bolWrap := intAxis != 1
+	# Y lines get one virtual voxel at each end so the inside field sees the slab edge.
+	var intEndPad := 1 if not bolWrap else 0
+	var intLen := intN + 2 * (intPad if bolWrap else intEndPad)
+
+	var fltLineArray := PackedFloat32Array()
+	fltLineArray.resize(intLen)
+	var fltOutArray := PackedFloat32Array()
+	fltOutArray.resize(intLen)
+	var intVArray := PackedInt32Array()
+	intVArray.resize(intLen)
+	var fltZArray := PackedFloat32Array()
+	fltZArray.resize(intLen + 1)
+
+	for intLine in intLineCount:
+		var intA := intLine % intSizeArray[intAxisA]
+		var intB := intLine / intSizeArray[intAxisA]
+		var intBase := intA * intStrideArray[intAxisA] + intB * intStrideArray[intAxisB]
+		if bolWrap:
+			for intJ in intLen:
+				fltLineArray[intJ] = fltDistArray[intBase + posmod(intJ - intPad, intN) * intStride]
+		else:
+			fltLineArray[0] = 0.0 if bolInsideField else fltBig
+			fltLineArray[intLen - 1] = 0.0 if bolInsideField else fltBig
+			for intJ in intN:
+				fltLineArray[intJ + 1] = fltDistArray[intBase + intJ * intStride]
+		_edt_1d(fltLineArray, fltOutArray, intVArray, fltZArray, intLen, fltSpacing)
+		var intOffset := intPad if bolWrap else intEndPad
+		for intJ in intN:
+			fltDistArray[intBase + intJ * intStride] = fltOutArray[intJ + intOffset]
+		if intLine % 64 == 0:
+			_set_progress(strStageName, float(intLine) / intLineCount)
+			await _maybe_yield()
+
+
+## 1D squared distance transform of sampled function fltIn (positions j * spacing).
+func _edt_1d(fltInArray: PackedFloat32Array, fltOutArray: PackedFloat32Array, intVArray: PackedInt32Array, fltZArray: PackedFloat32Array, intN: int, fltSpacing: float) -> void:
+	var intK := -1
+	for intQ in intN:
+		var fltFq := fltInArray[intQ]
+		if fltFq >= fltBig:
+			continue
+		var fltQPos := intQ * fltSpacing
+		if intK < 0:
+			intK = 0
+			intVArray[0] = intQ
+			fltZArray[0] = -fltBig
+			fltZArray[1] = fltBig
+			continue
+		var fltS := 0.0
+		while true:
+			var intVk := intVArray[intK]
+			var fltVPos := intVk * fltSpacing
+			fltS = ((fltFq + fltQPos * fltQPos) - (fltInArray[intVk] + fltVPos * fltVPos)) / (2.0 * (fltQPos - fltVPos))
+			if fltS <= fltZArray[intK] and intK > 0:
+				intK -= 1
+			else:
+				break
+		if fltS <= fltZArray[intK]:
+			# Only possible when intK == 0: the new parabola replaces the first one.
+			intVArray[0] = intQ
+			fltZArray[0] = -fltBig
+			fltZArray[1] = fltBig
+			continue
+		intK += 1
+		intVArray[intK] = intQ
+		fltZArray[intK] = fltS
+		fltZArray[intK + 1] = fltBig
+	if intK < 0:
+		for intQ in intN:
+			fltOutArray[intQ] = fltBig
+		return
+	intK = 0
+	for intQ in intN:
+		var fltQPos := intQ * fltSpacing
+		while fltZArray[intK + 1] < fltQPos:
+			intK += 1
+		var fltD := (intQ - intVArray[intK]) * fltSpacing
+		fltOutArray[intQ] = fltD * fltD + fltInArray[intVArray[intK]]
+
+
+# ---------------------------------------------------------------------------
+# Stage 4: tileable detail noise
+# ---------------------------------------------------------------------------
+
+func _build_detail_noise(resData: WebCloudData) -> void:
+	var intSize := resData.intDetailSize
+	_set_progress("Detail noise: billows", 0.0, true)
+	await _maybe_yield(true)
+	var resNoise := FastNoiseLite.new()
+	resNoise.seed = resData.intSeed + 7
+	resNoise.noise_type = FastNoiseLite.TYPE_CELLULAR
+	resNoise.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
+	resNoise.fractal_type = FastNoiseLite.FRACTAL_FBM
+	resNoise.fractal_octaves = 3
+	resNoise.frequency = 4.0 / intSize
+	resData.intDetailLowByteArray = _images_to_bytes(resNoise.get_seamless_image_3d(intSize, intSize, intSize, true, 0.15))
+
+	_set_progress("Detail noise: wisps", 0.5, true)
+	await _maybe_yield(true)
+	resNoise.seed = resData.intSeed + 13
+	resNoise.fractal_octaves = 2
+	resNoise.frequency = 8.0 / intSize
+	resData.intDetailHighByteArray = _images_to_bytes(resNoise.get_seamless_image_3d(intSize, intSize, intSize, true, 0.15))
+
+
+func _images_to_bytes(resImageArray: Array) -> PackedByteArray:
+	var intByteArray := PackedByteArray()
+	for imgSlice: Image in resImageArray:
+		if imgSlice.get_format() != Image.FORMAT_L8:
+			imgSlice.convert(Image.FORMAT_L8)
+		intByteArray.append_array(imgSlice.get_data())
+	return intByteArray
+
+
+# ---------------------------------------------------------------------------
+
+func _set_progress(strNewStage: String, fltNewProgress: float, bolForceLog: bool = false) -> void:
+	strStage = strNewStage
+	fltProgress = fltNewProgress
+	progress_changed.emit(strStage, fltProgress)
+	var intNow := Time.get_ticks_msec()
+	if bolForceLog or intNow - _intLastLogMsec > 1000:
+		_intLastLogMsec = intNow
+		print("[WebClouds]   %s... %d%%" % [strStage, roundi(fltProgress * 100.0)])
+
+
+func _maybe_yield(bolForce: bool = false) -> void:
+	if nodTree == null or intFrameBudgetMsec <= 0:
+		return
+	if bolForce or Time.get_ticks_msec() - _intLastYieldMsec >= intFrameBudgetMsec:
+		await nodTree.process_frame
+		_intLastYieldMsec = Time.get_ticks_msec()

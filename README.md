@@ -1,0 +1,108 @@
+# WebClouds
+
+Volumetric clouds for Godot's **Compatibility renderer**, so they run in a **web export (WebGL 2)**: no compute shaders, no CompositorEffect, no multiple render targets. Built and tested on Godot 4.8 rc2: desktop OpenGL and a real web export running in Chrome.
+
+Open the project and run it. The demo scene is `demo/web_cloud_demo.tscn`.
+
+## How it works
+
+```
+WebCloudData (baked once, 1.7 MB)
+  shape volume 128x48x128 RG8    R = signed distance to cloud, G = base density
+  detail noise 2 x 64^3 L8       billows + wisps that erode the base shape
+  visual SDF (CPU only)          distance to the visible surface, for gameplay
+
+Each frame
+  SubViewport A or B (half-float, 2x wide, scale 0.5)   <- the two take turns
+    left half : raymarch -> colour, blended with last frame (reprojected)
+    right half: cheap march -> cloud entry depth + 50%-opaque depth (16-bit packed)
+  Composite quad in the 3D scene
+    reads the scene depth texture, upsamples the clouds 4 taps at a time,
+    and hides/fogs cloud against meshes using the rough cloud depth
+```
+
+* **Empty-space skipping with the SDF.** The ray sphere-traces through clear air (it steps by the stored distance minus a safety margin) and only switches to small density steps near a cloud. The baked field is checked against brute force: its worst overestimate is 9.7 m, inside half of one 8-bit step (19.6 m).
+* **Rough depth for meshes.** The march stores where the cloud starts and where it becomes half opaque. In *soft* mode a mesh fogs in gradually as it sinks into a cloud; in *hard* mode the cloud entry depth cuts cleanly.
+* **Temporal blending.** Each frame jitters the ray start. Last frame's result is reprojected with the cloud depth and blended in (90%), with a disocclusion check against last frame's stored depth.
+* **Lighting.** Sun light uses a short shadow march toward the sun, which also uses the SDF to skip. It adds a two-lobe phase function (silver lining), a three-octave multiple-scattering approximation and a powder term. Ambient light comes from the sky, darkened by how deep inside the cloud the point is (read straight from the SDF). Aerial perspective fades distant clouds toward the horizon colour.
+
+### Measured in this build (software GL, so relative numbers only)
+
+| Same view, medium quality (96 steps) | Frame time | Clouds drawn |
+| --- | --- | --- |
+| SDF skipping **on** | 152 ms | all, out to the horizon |
+| SDF skipping **off** | 232 ms | far clouds missing: the step budget runs out |
+
+On a real GPU expect far higher frame rates. Press **K** in the demo to compare on your machine, and **F** three times for the step-count heatmap.
+
+## Use it in your own scene
+
+1. Copy the `web_clouds/` folder into your project.
+2. Set the project to the Compatibility renderer (required for web anyway).
+3. Add a `Node`, attach `WebCloudRenderer.gd`, and set:
+   * `nodCamera` (optional): your Camera3D. Leave it empty to use the scene's active camera; it is checked every frame, so switching cameras works.
+   * `nodSun` (optional): your DirectionalLight3D; its direction drives cloud lighting
+   * `resCloudData`: `web_clouds/baked/web_cloud_data.res`, or leave it empty to bake at startup
+   * `resSkyMaterial` (optional): a ProceduralSkyMaterial to keep the sky colours matched to the sun
+
+The composite quad is created at runtime and draws last (render priority max).
+
+### Gameplay queries (CPU, cheap)
+
+```gdscript
+var fltDist := nodClouds.get_cloud_distance(vc3Pos)   # metres to the visible cloud surface, negative inside
+var fltDensity := nodClouds.get_cloud_density(vc3Pos) # 0..1, rough visible density
+```
+
+These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Pos, true)` returns the conservative skip boundary instead, which is further out because the shader's noise erodes the cloud edge.
+
+### Baking new clouds
+
+* In the editor: change the seed or the *Generation* settings on a new `WebCloudData` and run the scene with it. It bakes on startup with progress in the HUD and console, then saves to `strBakeSavePath`.
+* Offline: `godot --headless --path . --script res://tools/bake_clouds.gd -- <seed>` (about 4 s).
+* At runtime on the web: the bake spreads over frames (12 ms per frame) so the page never freezes. It is faster and smaller to ship a pre-baked `.res`.
+
+## Demo controls
+
+| Key | Action |
+| --- | --- |
+| Click / right-drag, Esc | Look (click captures the mouse) |
+| WASD, Q/E, Shift, wheel | Move, down/up, fast, speed |
+| 1 / 2 / 3 | Quality low / medium / high (64 / 96 / 144 steps) |
+| R | Cloud resolution scale 0.35 / 0.5 / 0.75 / 1.0 |
+| K | SDF skipping on/off |
+| T | Temporal blending on/off |
+| Z | Soft / hard mesh depth |
+| F | Debug: cloud depth, mesh visibility, step heatmap |
+| V | Escort ship on/off |
+| G | Next viewpoint (start, toward sun, above tops, under base, inside cloud) |
+| Arrows | Move the sun (left/right azimuth, up/down elevation) |
+| H | Hide HUD |
+
+The grey "ladder" ships are placed 60 m in front of the cloud, then 30, 90 and 250 m inside it, so you can see the soft and hard depth modes side by side.
+
+`-- --capture=<folder>` runs the viewpoints, saves screenshots and quits (used for testing).
+
+## Web notes
+
+* Export with the **nothreads** web template (the default); `export_presets.cfg` is included. The web build is about 34 MB, of which the Godot engine is 32 MB and the clouds 1.7 MB.
+* Half-float viewports need `EXT_color_buffer_half_float` / `EXT_color_buffer_float`, which practically every desktop browser has. If you need to support devices without it, set `bolHdrStorage = false`. Colour is then stored scaled into 8 bits, with some banding.
+* For phones, start at quality LOW and scale 0.35.
+
+## Known limits / next steps
+
+* **One 20 km tile repeated.** Fine for a prototype; the 3x3 streamed cells from your other cloud projects would remove the repetition (bake one shape volume per cell and pick the texture per ray segment, or atlas them).
+* **Large coordinates.** Positions are plain floats, so very far from the origin you'll want a floating origin. Shift `vc3CamPos` and the cloud offset together.
+* **No cloud shadows on meshes yet.** Meshes can sample `texShape` (G channel) toward the sun in their own shader for cheap shadows.
+* **Depth is per low-res pixel.** At mesh silhouettes the 4-tap composite keeps halos small but not zero; scale 0.75 tightens it.
+* **Your PaintedClouds points** can feed this baker directly: `_scatter_and_splat` only needs a list of spheres (centre, radius, base height).
+
+## Files
+
+* `web_clouds/WebCloudRenderer.gd`: viewports, the frame-to-frame swap, uniforms, lighting, queries
+* `web_clouds/WebCloudBaker.gd`: scatter, splat, exact periodic distance transform, detail noise (yields between frames)
+* `web_clouds/WebCloudData.gd`: baked resource, texture building, CPU sampling
+* `web_clouds/shaders/web_cloud_march.gdshader`: raymarch pass (canvas_item)
+* `web_clouds/shaders/web_cloud_composite.gdshader`: depth-aware composite (spatial)
+* `demo/`: demo scene, fly camera, HUD, capture mode
+* `tools/bake_clouds.gd`: offline bake
