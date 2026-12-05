@@ -2,6 +2,8 @@
 
 Volumetric clouds for Godot's **Compatibility renderer**, so they run in a **web export (WebGL 2)**: no compute shaders, no CompositorEffect, no multiple render targets. Built and tested on Godot 4.8 rc2: desktop OpenGL and a real web export running in Chrome.
 
+It also runs under **Forward+ and Mobile**: the composite shader picks the right depth convention for the active renderer (not yet tested there). If you use TAA or FSR2 under Forward+, expect slight smearing of clouds over moving meshes, because the composite quad writes no motion vectors.
+
 Open the project and run it. The demo scene is `demo/web_cloud_demo.tscn`.
 
 ## How it works

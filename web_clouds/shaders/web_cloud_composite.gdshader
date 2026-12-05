@@ -35,9 +35,14 @@ void vertex() {
 }
 
 void fragment() {
-	// Scene distance along the view ray (Compatibility uses OpenGL NDC).
+	// Scene distance along the view ray. Compatibility uses OpenGL NDC
+	// (z in -1..1); Forward+ and Mobile use Vulkan NDC (z in 0..1, reversed).
 	float fltRawDepth = texture(texSceneDepth, SCREEN_UV).r;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	vec3 vc3Ndc = vec3(SCREEN_UV, fltRawDepth) * 2.0 - 1.0;
+#else
+	vec3 vc3Ndc = vec3(SCREEN_UV * 2.0 - 1.0, fltRawDepth);
+#endif
 	vec4 vc4View = INV_PROJECTION_MATRIX * vec4(vc3Ndc, 1.0);
 	float fltSceneDist = length(vc4View.xyz / vc4View.w);
 	bool bolSky = fltSceneDist >= fltCameraFar * 0.995;
