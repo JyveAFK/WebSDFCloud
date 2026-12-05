@@ -311,7 +311,7 @@ func _edt_pass(resData: WebCloudData, fltDistArray: PackedFloat32Array, intAxis:
 
 	for intLine in intLineCount:
 		var intA := intLine % intSizeArray[intAxisA]
-		var intB := intLine / intSizeArray[intAxisA]
+		var intB := floori(float(intLine) / float(intSizeArray[intAxisA]))
 		var intBase := intA * intStrideArray[intAxisA] + intB * intStrideArray[intAxisB]
 		if bolWrap:
 			for intJ in intLen:

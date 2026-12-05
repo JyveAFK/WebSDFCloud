@@ -23,9 +23,9 @@ func _run() -> void:
 func _report(resData: WebCloudData) -> void:
 	var intHistArray := PackedInt32Array()
 	intHistArray.resize(8)
-	var intCount := resData.intShapeByteArray.size() / 2
+	var intCount := resData.intShapeByteArray.size() >> 1
 	for intIndex in intCount:
-		intHistArray[resData.intShapeByteArray[intIndex * 2] / 32] += 1
+		intHistArray[resData.intShapeByteArray[intIndex * 2] >> 5] += 1
 	print("[WebClouds] SDF byte histogram (8 bins, 127 = surface): ", intHistArray)
 	for vc3Probe in [Vector3(5000, 1500, 5000), Vector3(12000, 2500, 3000), Vector3(0, 8000, 0)]:
 		print("[WebClouds] probe %s: distance %.0f m, density %.2f" % [vc3Probe, resData.get_signed_distance(vc3Probe), resData.get_density(vc3Probe)])
