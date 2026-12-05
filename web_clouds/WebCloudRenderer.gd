@@ -16,6 +16,8 @@ signal ready_to_render
 
 enum Quality { LOW, MEDIUM, HIGH }
 
+## Camera to render clouds for. Leave empty to follow the viewport's active
+## camera (re-checked every frame, so switching cameras works).
 @export var nodCamera: Camera3D
 ## Optional sun: its direction and colour drive the cloud lighting.
 @export var nodSun: DirectionalLight3D
@@ -75,6 +77,7 @@ var _bolHistoryValid: bool = false
 var _matPrevViewProj: Projection = Projection.IDENTITY
 var _vc3PrevCamPos: Vector3 = Vector3.ZERO
 var _vc3DetailOffset: Vector3 = Vector3.ZERO
+var _nodLastCamera: Camera3D
 var _intLightSteps: int = 5
 var _fltStepBase: float = 70.0
 
@@ -168,13 +171,29 @@ func _apply_quality() -> void:
 	_bolHistoryValid = false
 
 
+## The camera the clouds are drawn for: nodCamera if set, otherwise the
+## viewport's current Camera3D.
+func get_render_camera() -> Camera3D:
+	if nodCamera != null and is_instance_valid(nodCamera):
+		return nodCamera
+	return get_viewport().get_camera_3d()
+
+
 func reset_history() -> void:
 	_bolHistoryValid = false
 
 
 func _process(fltDelta: float) -> void:
-	if not bolReady or nodCamera == null or not is_instance_valid(nodCamera):
+	if not bolReady:
 		return
+	var nodActiveCamera := get_render_camera()
+	if nodActiveCamera == null:
+		return
+	if nodActiveCamera != _nodLastCamera:
+		# A different camera: last frame's clouds no longer line up.
+		print("[WebClouds] Rendering clouds for camera %s%s" % [nodActiveCamera.get_path(), "" if nodActiveCamera == nodCamera else " (active camera)"])
+		_nodLastCamera = nodActiveCamera
+		_bolHistoryValid = false
 	var vc2iScreen := get_viewport().get_visible_rect().size
 	var vc2iWanted := Vector2i(maxi(roundi(vc2iScreen.x * fltResolutionScale), 16), maxi(roundi(vc2iScreen.y * fltResolutionScale), 16))
 	if vc2iWanted != vc2iCloudSize:
@@ -188,8 +207,8 @@ func _process(fltDelta: float) -> void:
 	var nodViewport := _nodViewportArray[intCurrent]
 	var resMaterial := _resMarchMaterialArray[intCurrent]
 
-	var trnCam := nodCamera.global_transform
-	var matProjection := nodCamera.get_camera_projection()
+	var trnCam := nodActiveCamera.global_transform
+	var matProjection := nodActiveCamera.get_camera_projection()
 	var matViewProj := matProjection * Projection(trnCam.affine_inverse())
 
 	resMaterial.set_shader_parameter("fltTileSize", resCloudData.fltTileSize)
@@ -223,7 +242,7 @@ func _process(fltDelta: float) -> void:
 
 	_resCompositeMaterial.set_shader_parameter("texCloud", nodViewport.get_texture())
 	_resCompositeMaterial.set_shader_parameter("fltColorDecode", 1.0 if bolHdrStorage else 4.0)
-	_resCompositeMaterial.set_shader_parameter("fltCameraFar", nodCamera.far)
+	_resCompositeMaterial.set_shader_parameter("fltCameraFar", nodActiveCamera.far)
 	_resCompositeMaterial.set_shader_parameter("bolSoftDepth", bolSoftDepth)
 
 	_matPrevViewProj = matViewProj
