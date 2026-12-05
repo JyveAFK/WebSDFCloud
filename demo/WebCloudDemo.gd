@@ -219,7 +219,8 @@ func _sun_dir() -> Vector3:
 func _apply_sun() -> void:
 	var vc3Dir := _sun_dir()
 	nodSun.look_at_from_position(Vector3.ZERO, -vc3Dir, Vector3.UP if absf(vc3Dir.y) < 0.99 else Vector3.FORWARD)
-	nodSun.light_energy = lerpf(0.05, 1.2, smoothstep(-0.05, 0.3, vc3Dir.y))
+	# Full energy while the sun is up; the cloud renderer also dims by sun height.
+	nodSun.light_energy = smoothstep(-0.12, 0.0, vc3Dir.y)
 
 
 func _process(fltDelta: float) -> void:
