@@ -13,7 +13,7 @@ extends WebCloudRenderer
 ##
 ## With no active XR interface it renders for the camera's own view, so the
 ## same scene also runs on a flat screen. Everything else (baking, lighting,
-## fade, gameplay queries) is inherited unchanged.
+## fade, floating origin, cloud shadows, gameplay queries) is inherited.
 
 @export_group("VR")
 ## Extra view around both eyes (fraction of the combined width), so a head turn
@@ -85,18 +85,19 @@ static func compute_view_tangents(matEyeProjectionArray: Array[Projection], trnE
 		clampf(fltTop + fltPadY, -fltMaxTangent, fltMaxTangent))
 
 
-## Head transform, cloud projection and cloud image size for this frame.
+## The shared view for both eyes (or the flat camera view without XR).
+## Overrides WebCloudRenderer._compute_view; the base class does the rest of
+## the frame, including the floating origin and cloud shadows.
 func _compute_view(nodCamera3d: Camera3D) -> Dictionary:
 	var trnHead := nodCamera3d.global_transform
 	var objInterface := get_xr_interface()
-	if objInterface == null:
-		var vc2Screen := get_viewport().get_visible_rect().size
-		return {
-			"trnHead": trnHead,
-			"matProjection": nodCamera3d.get_camera_projection(),
-			"vc2iSize": Vector2i(maxi(roundi(vc2Screen.x * fltResolutionScale), 16), maxi(roundi(vc2Screen.y * fltResolutionScale), 16)),
-			"bolXr": false,
-		}
+	var bolXrNow := objInterface != null
+	if bolXrNow != bolXrActive:
+		bolXrActive = bolXrNow
+		_bolHistoryValid = false
+		print("[WebClouds VR] %s" % ("XR active: one shared cloud render for both eyes" if bolXrActive else "No XR: rendering for the flat camera view"))
+	if not bolXrNow:
+		return super._compute_view(nodCamera3d)
 
 	var vc2RenderSize := objInterface.get_render_target_size()
 	var fltAspect := vc2RenderSize.x / maxf(vc2RenderSize.y, 1.0)
@@ -108,7 +109,8 @@ func _compute_view(nodCamera3d: Camera3D) -> Dictionary:
 		matEyeArray.append(objInterface.get_projection_for_view(intView, fltAspect, nodCamera3d.near, nodCamera3d.far))
 		trnEyeArray.append(trnHeadInverse * objInterface.get_transform_for_view(intView, trnWorldOrigin))
 	var vc4Tan := compute_view_tangents(matEyeArray, trnEyeArray, fltFovMargin)
-	vc4ViewTangents = vc4Tan
+	if not vc4Tan.is_equal_approx(vc4ViewTangents):
+		vc4ViewTangents = vc4Tan
 
 	# Keep the headset's pixel density: pixels per unit tangent of one eye.
 	var vc4EyeTan := compute_view_tangents([matEyeArray[0]] as Array[Projection], [Transform3D.IDENTITY] as Array[Transform3D], 0.0)
@@ -117,86 +119,17 @@ func _compute_view(nodCamera3d: Camera3D) -> Dictionary:
 	var vc2iSize := Vector2i(
 		clampi(roundi((vc4Tan.y - vc4Tan.x) * fltPixelsPerTanX * fltResolutionScale), 16, intMaxCloudSize / 2),
 		clampi(roundi((vc4Tan.w - vc4Tan.z) * fltPixelsPerTanY * fltResolutionScale), 16, intMaxCloudSize))
+	if vc2iSize != vc2iCloudSize:
+		print("[WebClouds VR] Cloud image %dx%d (view tangents %s)" % [vc2iSize.x, vc2iSize.y, vc4Tan])
 
 	var fltNear := 0.1
 	var matProjection := Projection.create_frustum(vc4Tan.x * fltNear, vc4Tan.y * fltNear, vc4Tan.z * fltNear, vc4Tan.w * fltNear, fltNear, 100000.0)
-	return {"trnHead": trnHead, "matProjection": matProjection, "vc2iSize": vc2iSize, "bolXr": true}
+	return {"trnHead": trnHead, "matProjection": matProjection, "vc2iSize": vc2iSize}
 
 
-func _process(fltDelta: float) -> void:
-	if not bolReady:
-		return
-	var nodActiveCamera := get_render_camera()
-	if nodActiveCamera == null:
-		return
-	if nodActiveCamera != _nodLastCamera:
-		print("[WebClouds VR] Rendering clouds for camera %s" % nodActiveCamera.get_path())
-		_nodLastCamera = nodActiveCamera
-		_bolHistoryValid = false
-
-	var dicView := _compute_view(nodActiveCamera)
-	if dicView["bolXr"] != bolXrActive:
-		bolXrActive = dicView["bolXr"]
-		_bolHistoryValid = false
-		print("[WebClouds VR] %s" % ("XR active: one shared cloud render for both eyes" if bolXrActive else "No XR: rendering for the flat camera view"))
-	var vc2iWanted: Vector2i = dicView["vc2iSize"]
-	if vc2iWanted != vc2iCloudSize:
-		vc2iCloudSize = vc2iWanted
-		for nodViewport in _nodViewportArray:
-			nodViewport.size = Vector2i(vc2iCloudSize.x * 2, vc2iCloudSize.y)
-		_bolHistoryValid = false
-		print("[WebClouds VR] Cloud image %dx%d%s" % [vc2iCloudSize.x, vc2iCloudSize.y, " (view tangents %s)" % vc4ViewTangents if bolXrActive else ""])
-
-	_vc3DetailOffset += vc3Wind * fltDelta
-	var intCurrent := _intFrame % 2
-	var nodViewport := _nodViewportArray[intCurrent]
-	var resMaterial := _resMarchMaterialArray[intCurrent]
-
+## Direction-only cloud projection for the composite: no translation, so a
+## world direction maps straight to a spot in the shared cloud image.
+func _set_composite_view_uniforms(dicView: Dictionary) -> void:
 	var trnHead: Transform3D = dicView["trnHead"]
 	var matProjection: Projection = dicView["matProjection"]
-	var matViewProj := matProjection * Projection(trnHead.affine_inverse())
-	# Direction-only version for the composite: no translation, so a world
-	# direction maps straight to a spot in the shared cloud image.
-	var matViewProjDir := matProjection * Projection(Transform3D(trnHead.basis.orthonormalized().inverse(), Vector3.ZERO))
-
-	resMaterial.set_shader_parameter("fltTileSize", resCloudData.fltTileSize)
-	resMaterial.set_shader_parameter("fltCloudBottom", resCloudData.fltCloudBottom)
-	resMaterial.set_shader_parameter("fltCloudTop", resCloudData.fltCloudTop)
-	resMaterial.set_shader_parameter("fltShapeSizeY", float(resCloudData.intSizeY))
-	resMaterial.set_shader_parameter("fltSdfRange", resCloudData.fltSdfRange)
-	resMaterial.set_shader_parameter("fltSdfMargin", resCloudData.get_sdf_margin())
-	resMaterial.set_shader_parameter("vc3CamPos", trnHead.origin)
-	resMaterial.set_shader_parameter("matCamBasis", trnHead.basis.orthonormalized())
-	resMaterial.set_shader_parameter("matInvProjection", matProjection.inverse())
-	resMaterial.set_shader_parameter("matPrevViewProj", _matPrevViewProj)
-	resMaterial.set_shader_parameter("vc3PrevCamPos", _vc3PrevCamPos)
-	resMaterial.set_shader_parameter("intFrame", _intFrame)
-	resMaterial.set_shader_parameter("bolHistoryValid", bolTemporal and _bolHistoryValid)
-	resMaterial.set_shader_parameter("intMaxSteps", intMaxSteps)
-	resMaterial.set_shader_parameter("intLightSteps", _intLightSteps)
-	resMaterial.set_shader_parameter("fltStepBase", _fltStepBase)
-	resMaterial.set_shader_parameter("fltExtinction", fltExtinction)
-	resMaterial.set_shader_parameter("fltErosion", fltErosion)
-	resMaterial.set_shader_parameter("fltEdgeErosion", fltEdgeErosion)
-	resMaterial.set_shader_parameter("fltMaxDistance", fltMaxDistance)
-	resMaterial.set_shader_parameter("fltFogDistance", fltFogDistance)
-	resMaterial.set_shader_parameter("vc3DetailOffset", _vc3DetailOffset)
-	resMaterial.set_shader_parameter("fltColorEncode", 1.0 if bolHdrStorage else 0.25)
-	resMaterial.set_shader_parameter("bolUseSdf", bolUseSdf)
-	resMaterial.set_shader_parameter("bolDebugSteps", bolDebugSteps)
-	_apply_lighting(resMaterial)
-
-	nodViewport.render_target_update_mode = SubViewport.UPDATE_ONCE
-
-	_resCompositeMaterial.set_shader_parameter("texCloud", nodViewport.get_texture())
-	_resCompositeMaterial.set_shader_parameter("matCloudViewProjDir", matViewProjDir)
-	_resCompositeMaterial.set_shader_parameter("fltColorDecode", 1.0 if bolHdrStorage else 4.0)
-	_resCompositeMaterial.set_shader_parameter("fltCameraFar", nodActiveCamera.far)
-	_resCompositeMaterial.set_shader_parameter("bolSoftDepth", bolSoftDepth)
-	_update_fade(fltDelta)
-	_resCompositeMaterial.set_shader_parameter("fltCloudOpacity", fltOpacity * fltOpacity * (3.0 - 2.0 * fltOpacity))
-
-	_matPrevViewProj = matViewProj
-	_vc3PrevCamPos = trnHead.origin
-	_bolHistoryValid = true
-	_intFrame += 1
+	_resCompositeMaterial.set_shader_parameter("matCloudViewProjDir", matProjection * Projection(Transform3D(trnHead.basis.orthonormalized().inverse(), Vector3.ZERO)))

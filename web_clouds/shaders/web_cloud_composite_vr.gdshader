@@ -21,6 +21,8 @@ uniform float fltCameraFar = 4000.0;
 uniform bool bolSoftDepth = true;
 uniform float fltMinSoftThickness = 60.0;
 uniform float fltCloudOpacity = 1.0;
+#include "res://web_clouds/shaders/web_cloud_shadow.gdshaderinc"
+
 uniform int intDebugView = 0; // 1 = cloud entry depth, 2 = mesh visibility factor
 
 const float fltNoCloud = -1.0;
@@ -50,8 +52,15 @@ void fragment() {
 	vec3 vc3Ndc = vec3(SCREEN_UV * 2.0 - 1.0, fltRawDepth);
 #endif
 	vec4 vc4View = INV_PROJECTION_MATRIX * vec4(vc3Ndc, 1.0);
-	float fltSceneDist = length(vc4View.xyz / vc4View.w);
+	vec3 vc3ViewPos = vc4View.xyz / vc4View.w;
+	float fltSceneDist = length(vc3ViewPos);
 	bool bolSky = fltSceneDist >= fltCameraFar * 0.995;
+	// Cloud shadow on the mesh at this pixel (none on the sky).
+	float fltShadow = 0.0;
+	if (!bolSky && bolCloudShadows) {
+		vec3 vc3WorldPos = (INV_VIEW_MATRIX * vec4(vc3ViewPos, 1.0)).xyz;
+		fltShadow = cloud_shadow(vc3WorldPos) * fltShadowStrength * fltCloudOpacity;
+	}
 
 	// This eye's ray for this pixel (a point halfway into the depth range: only
 	// the direction matters), turned into a world direction.
@@ -109,7 +118,11 @@ void fragment() {
 		ALBEDO = vec3(fltDebug);
 		ALPHA = 1.0;
 	} else {
-		ALBEDO = vc4Sum.rgb * fltColorDecode / max(vc4Sum.a, 1e-4);
-		ALPHA = clamp(vc4Sum.a * fltCloudOpacity, 0.0, 1.0);
+		// Result = cloud + scene * (1 - shadow) * (1 - cloud alpha).
+		float fltCloudAlpha = clamp(vc4Sum.a * fltCloudOpacity, 0.0, 1.0);
+		vec3 vc3Cloud = vc4Sum.rgb * fltColorDecode * fltCloudOpacity;
+		float fltAlpha = fltShadow + fltCloudAlpha - fltShadow * fltCloudAlpha;
+		ALBEDO = vc3Cloud / max(fltAlpha, 1e-4);
+		ALPHA = fltAlpha;
 	}
 }
