@@ -3,7 +3,7 @@ extends Node3D
 ## inside and behind them.
 ##
 ## Keys: 1/2/3 quality, R resolution scale, T temporal on/off, Z soft/hard depth,
-## V escort ship on/off, F debug view, K SDF skipping on/off, arrows = sun,
+## V escort ship on/off, F debug view, K SDF skipping on/off, O cloud shadows, arrows = sun,
 ## H hide HUD, G next viewpoint.
 ## Run with `-- --capture=<dir>` to save a set of screenshots and quit.
 
@@ -15,7 +15,7 @@ extends Node3D
 var fltSunAzimuth: float = 0.9
 var fltSunElevation: float = 0.45
 var fltScaleArray: PackedFloat32Array = PackedFloat32Array([0.35, 0.5, 0.75, 1.0])
-var intScaleIndex: int = 1
+var intScaleIndex: int = 2
 var intDebugView: int = 0
 var nodEscort: Node3D
 var dicViewpointArray: Array[Dictionary] = []
@@ -70,6 +70,18 @@ func _place_scene() -> void:
 	_add_ship(vc3Start + vc3DirRight * (fltExitRight + 250.0), vc3Right, 3.0, Color(0.3, 0.7, 0.35))
 	var fltEntry := _march_until(resData, vc3Start, vc3Dir, 0.0, true)
 	# Escort that follows the camera, to watch it fog in and out as you fly.
+	# A large deck below the clouds so cloud shadows have something to land on.
+	var nodDeck := MeshInstance3D.new()
+	var resDeckMesh := BoxMesh.new()
+	resDeckMesh.size = Vector3(6000.0, 40.0, 6000.0)
+	nodDeck.mesh = resDeckMesh
+	var resDeckMat := StandardMaterial3D.new()
+	resDeckMat.albedo_color = Color(0.45, 0.55, 0.35)
+	resDeckMat.roughness = 0.9
+	nodDeck.material_override = resDeckMat
+	nodDeck.name = "TestDeck"
+	add_child(nodDeck)
+	nodDeck.global_position = Vector3(vc3Start.x, 200.0, vc3Start.z)
 	nodEscort = _make_ship(0.6, Color(0.9, 0.75, 0.2))
 	nodCamera.add_child(nodEscort)
 	nodEscort.position = Vector3(14.0, -9.0, -70.0)
@@ -81,6 +93,7 @@ func _place_scene() -> void:
 		{"name": "above the tops", "from": Vector3(vc3Start.x, 7800.0, vc3Start.z), "to": Vector3(vc3Start.x + 6000.0, 4500.0, vc3Start.z + 3000.0)},
 		{"name": "under the base", "from": Vector3(vc3Start.x, 500.0, vc3Start.z), "to": Vector3(vc3Start.x + 3000.0, 2200.0, vc3Start.z - 1000.0)},
 		{"name": "inside a cloud", "from": vc3Start + vc3Dir * (fltEntry + 150.0), "to": vc3Start + vc3Dir * (fltEntry + 1150.0)},
+		{"name": "deck below", "from": Vector3(vc3Start.x - 2500.0, 900.0, vc3Start.z - 2500.0), "to": Vector3(vc3Start.x, 200.0, vc3Start.z)},
 	]
 
 
@@ -188,6 +201,8 @@ func _unhandled_input(objEvent: InputEvent) -> void:
 			_set_debug_view(intDebugView)
 		KEY_H:
 			nodHud.visible = not nodHud.visible
+		KEY_O:
+			nodClouds.bolCloudShadows = not nodClouds.bolCloudShadows
 		KEY_K:
 			nodClouds.bolUseSdf = not nodClouds.bolUseSdf
 		KEY_G:
@@ -208,7 +223,8 @@ func _go_to_viewpoint(intIndex: int) -> void:
 		return
 	intViewpointIndex = intIndex
 	var dicView := dicViewpointArray[intIndex]
-	nodCamera.look_from(dicView["from"], dicView["to"])
+	# Viewpoints are stored in absolute (cloud) space: undo any origin shift.
+	nodCamera.look_from(dicView["from"] - nodClouds.vc3WorldOffset, dicView["to"] - nodClouds.vc3WorldOffset)
 	nodClouds.reset_history()
 
 
@@ -256,7 +272,8 @@ func _update_hud() -> void:
 		"WebClouds   %d fps (%.1f ms)   %s" % [Engine.get_frames_per_second(), fltFrameMsec, RenderingServer.get_video_adapter_name()],
 		"Cloud pass %dx%d (scale %.2f)   quality %s, %d steps   SDF skipping %s   temporal %s   depth %s" % [nodClouds.vc2iCloudSize.x, nodClouds.vc2iCloudSize.y, nodClouds.fltResolutionScale, WebCloudRenderer.Quality.keys()[nodClouds.intQuality], nodClouds.intMaxSteps, "on" if nodClouds.bolUseSdf else "OFF", "on" if nodClouds.bolTemporal else "off", "soft" if nodClouds.bolSoftDepth else "hard"],
 		"Altitude %.0f m   %s (distance %.0f m, density %.2f)   speed %.0f m/s   debug %s" % [vc3Cam.y, strWhere, fltDist, nodClouds.get_cloud_density(vc3Cam), nodCamera.fltSpeed, strDebug],
-		"Click/RMB look  WASD QE move  Shift fast  Wheel speed  1/2/3 quality  R res  K SDF  T temporal  Z depth  V escort  F debug  G viewpoint  Arrows sun  H hide",
+		"Cloud shadows %s   floating origin %s, world offset (%.0f, %.0f, %.0f)" % ["on" if nodClouds.bolCloudShadows else "off", "auto" if nodClouds.bolAutoFloatingOrigin else "off", nodClouds.vc3WorldOffset.x, nodClouds.vc3WorldOffset.y, nodClouds.vc3WorldOffset.z],
+		"Click/RMB look  WASD QE move  Shift fast  Wheel speed  1/2/3 quality  R res  K SDF  O shadows  T temporal  Z depth  V escort  F debug  G viewpoint  Arrows sun  H hide",
 	])
 
 
@@ -299,6 +316,31 @@ func _run_capture() -> void:
 	await _wait_frames(6)
 	_save_shot("start_hard_depth")
 	nodClouds.bolSoftDepth = true
+	# Cloud shadows on the deck, off then on.
+	_go_to_viewpoint(dicViewpointArray.size() - 1)
+	for bolShadows in [false, true]:
+		nodClouds.bolCloudShadows = bolShadows
+		await _wait_frames(24)
+		_save_shot("deck_shadows_%s" % ("on" if bolShadows else "off"))
+	nodClouds.bolCloudShadows = false
+	# Floating origin: the same view before and after a large shift must match.
+	nodClouds.bolAutoFloatingOrigin = false
+	_go_to_viewpoint(0)
+	nodClouds.bolTemporal = false
+	await _wait_frames(8)
+	var imgBefore := get_viewport().get_texture().get_image()
+	await _wait_frames(1)
+	var imgNoise := get_viewport().get_texture().get_image()
+	var vc3Shift := Vector3(123456.7, 0.0, -98765.4)
+	for nodChild in get_children():
+		if nodChild is Node3D:
+			(nodChild as Node3D).global_position -= vc3Shift
+	nodClouds.shift_origin(vc3Shift)
+	await _wait_frames(8)
+	var imgAfter := get_viewport().get_texture().get_image()
+	print("[WebClouds] Origin shift test: frame-to-frame noise %.4f, before vs after shift %.4f (mean abs diff, 0..1)" % [_image_diff(imgBefore, imgNoise), _image_diff(imgBefore, imgAfter)])
+	imgAfter.save_png(strCaptureDir.path_join("origin_shift_after.png"))
+	nodClouds.bolTemporal = true
 	# Sunset.
 	fltSunElevation = 0.06
 	_apply_sun()
@@ -307,6 +349,18 @@ func _run_capture() -> void:
 	_save_shot("start_sunset")
 	print("[WebClouds] Capture finished: %s" % strCaptureDir)
 	get_tree().quit()
+
+
+func _image_diff(imgA: Image, imgB: Image) -> float:
+	var fltSum := 0.0
+	var intCount := 0
+	for intY in range(0, imgA.get_height(), 4):
+		for intX in range(0, imgA.get_width(), 4):
+			var colA := imgA.get_pixel(intX, intY)
+			var colB := imgB.get_pixel(intX, intY)
+			fltSum += (absf(colA.r - colB.r) + absf(colA.g - colB.g) + absf(colA.b - colB.b)) / 3.0
+			intCount += 1
+	return fltSum / maxi(intCount, 1)
 
 
 func _wait_frames(intCount: int) -> void:

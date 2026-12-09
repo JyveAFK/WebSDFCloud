@@ -62,6 +62,19 @@ if not nodClouds.bolSettled:
 hide_loading_screen()
 ```
 
+### Floating origin
+
+Far from the origin, float precision falls off. The clouds handle a floating origin in two ways:
+
+* **Automatic:** turn on `bolAutoFloatingOrigin`. When the camera gets `fltOriginShiftDistance` (default 5000 m) from the origin horizontally, every top-level Node3D under `nodWorldRoot` (default: the current scene root) moves back by the camera's position, and the clouds stay in step. `origin_shifted(vc3Shift)` fires afterwards, so you can fix anything that is not a top-level Node3D.
+* **Your own system:** leave it off and call `shift_origin(vc3Shift)` right after your code moves the world by `-vc3Shift`.
+
+Either way, the clouds and the frame-to-frame blending carry on without a seam. Shifting by 123 km x 99 km in the test changed the image no more than one frame to the next does. The shift is stored in `vc3WorldOffset` (local position + offset = absolute cloud position). Inside the shader it is wrapped to one cloud tile and one noise period, so precision never degrades however far you travel. `get_cloud_distance()` and `get_cloud_density()` take scene positions and add the offset for you.
+
+### Cloud shadows
+
+Turn on `bolCloudShadows` and meshes darken where clouds sit between them and the sun. The composite marches the cloud volume toward the sun from each mesh pixel (`intShadowSteps`, default 6). `fltShadowStrength` (default 0.6) sets how dark full cover gets, and `fltShadowDensity` sets how quickly cloud turns into shadow. Shadows fade with the sun's daylight and with the cloud fade. This is a screen-space approximation: it darkens the whole lit colour, so emissive parts dim too, and the meshes' own lighting is unchanged.
+
 ### Gameplay queries (CPU, cheap)
 
 ```gdscript
@@ -84,8 +97,9 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 | Click / right-drag, Esc | Look (click captures the mouse) |
 | WASD, Q/E, Shift, wheel | Move, down/up, fast, speed |
 | 1 / 2 / 3 | Quality low / medium / high (64 / 96 / 144 steps) |
-| R | Cloud resolution scale 0.35 / 0.5 / 0.75 / 1.0 |
+| R | Cloud resolution scale 0.35 / 0.5 / 0.75 / 1.0 (starts at 0.75) |
 | K | SDF skipping on/off |
+| O | Cloud shadows on/off (the green test deck sits below the clouds) |
 | T | Temporal blending on/off |
 | Z | Soft / hard mesh depth |
 | F | Debug: cloud depth, mesh visibility, step heatmap |
@@ -107,9 +121,7 @@ The grey "ladder" ships are placed 60 m in front of the cloud, then 30, 90 and 2
 ## Known limits / next steps
 
 * **One 20 km tile repeated.** Fine for a prototype; the 3x3 streamed cells from your other cloud projects would remove the repetition (bake one shape volume per cell and pick the texture per ray segment, or atlas them).
-* **Large coordinates.** Positions are plain floats, so very far from the origin you'll want a floating origin. Shift `vc3CamPos` and the cloud offset together.
-* **No cloud shadows on meshes yet.** Meshes can sample `texShape` (G channel) toward the sun in their own shader for cheap shadows.
-* **Depth is per low-res pixel.** At mesh silhouettes the 4-tap composite keeps halos small but not zero; scale 0.75 tightens it.
+* **Depth is per low-res pixel.** At mesh silhouettes the 4-tap composite keeps halos small but not zero. The default scale is now 0.75 for tighter edges; 0.5 is about 2.2x cheaper if you need the speed.
 * **Your PaintedClouds points** can feed this baker directly: `_scatter_and_splat` only needs a list of spheres (centre, radius, base height).
 
 ## Files

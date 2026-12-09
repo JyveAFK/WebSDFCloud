@@ -17,8 +17,11 @@ uniform sampler2D texHistory : filter_linear, repeat_disable;     // previous fr
 
 // Volume
 uniform float fltTileSize = 20000.0;
+// Slab heights in LOCAL (scene) coordinates: the script subtracts the floating-origin offset.
 uniform float fltCloudBottom = 600.0;
 uniform float fltCloudTop = 6600.0;
+// Floating-origin offset in X/Z, wrapped to one tile so it stays small and precise.
+uniform vec2 vc2ShapeOffset = vec2(0.0);
 uniform float fltShapeSizeY = 48.0;
 uniform float fltSdfRange = 2500.0;
 uniform float fltSdfMargin = 400.0;
@@ -42,7 +45,9 @@ uniform float fltEdgeErosion = 0.35;      // wispy erosion at the edges
 uniform float fltDetailScaleLow = 0.0011;  // 1 / metres (billows ~900 m)
 uniform float fltDetailScaleHigh = 0.0038; // wisps ~260 m
 uniform float fltDetailFadeStart = 6000.0; // wisps fade out beyond this
-uniform vec3 vc3DetailOffset = vec3(0.0);  // slow drift (metres)
+// Wind drift plus floating-origin offset, wrapped to each noise period by the script.
+uniform vec3 vc3DetailOffsetLow = vec3(0.0);
+uniform vec3 vc3DetailOffsetHigh = vec3(0.0);
 uniform float fltSilverIntensity = 0.6;
 
 // March
@@ -73,7 +78,7 @@ float ign(vec2 vc2Pixel) {
 
 vec3 shape_uvw(vec3 vc3P) {
 	float fltV = clamp((vc3P.y - fltCloudBottom) / (fltCloudTop - fltCloudBottom), 0.5 / fltShapeSizeY, 1.0 - 0.5 / fltShapeSizeY);
-	return vec3(vc3P.x / fltTileSize, fltV, vc3P.z / fltTileSize);
+	return vec3((vc3P.x + vc2ShapeOffset.x) / fltTileSize, fltV, (vc3P.z + vc2ShapeOffset.y) / fltTileSize);
 }
 
 vec2 sample_shape(vec3 vc3P) {
@@ -90,10 +95,10 @@ float cloud_density(vec3 vc3P, float fltBase, float fltDist, bool bolWisps) {
 	if (fltBase <= 0.0) {
 		return 0.0;
 	}
-	float fltLow = texture(texDetailLow, (vc3P + vc3DetailOffset) * fltDetailScaleLow).r;
+	float fltLow = texture(texDetailLow, (vc3P + vc3DetailOffsetLow) * fltDetailScaleLow).r;
 	float fltD = remap01(fltBase, (1.0 - fltLow) * fltErosion, 1.0);
 	if (bolWisps && fltD > 0.0 && fltDist < fltDetailFadeStart * 2.0) {
-		float fltHigh = texture(texDetailHigh, (vc3P + vc3DetailOffset * 2.0) * fltDetailScaleHigh).r;
+		float fltHigh = texture(texDetailHigh, (vc3P + vc3DetailOffsetHigh) * fltDetailScaleHigh).r;
 		float fltWispAmount = fltEdgeErosion * (1.0 - smoothstep(fltDetailFadeStart, fltDetailFadeStart * 2.0, fltDist));
 		fltD = remap01(fltD, (1.0 - fltHigh) * fltWispAmount * (1.0 - fltD), 1.0);
 	}
