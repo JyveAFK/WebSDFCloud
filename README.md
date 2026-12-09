@@ -98,6 +98,27 @@ The grey "ladder" ships are placed 60 m in front of the cloud, then 30, 90 and 2
 
 `-- --capture=<folder>` runs the viewpoints, saves screenshots and quits (used for testing).
 
+## VR (vr-mode branch, experimental)
+
+`WebCloudVRRenderer` is a drop-in replacement for `WebCloudRenderer` in XR scenes. It subclasses it, so baking, lighting, fades and queries behave the same, and the original renderer is unchanged.
+
+* **One cloud render for both eyes.** Clouds are far away compared with the distance between your eyes, so they are raymarched once per frame from the head. The view is built to cover both eyes' frusta, plus `fltFovMargin` (8%) so a head turn never reaches the edge of the image. This costs about half as much as rendering each eye separately, and both eyes see identical noise (per-eye noise reads as shimmer in a headset).
+* **Per-eye composite.** `web_cloud_composite_vr.gdshader` runs for each eye (multiview). It finds each pixel's spot in the shared cloud image by world direction, and tests against that eye's own scene depth.
+* **Pixel density** follows the headset's render target, times `fltResolutionScale`.
+* **`bolStandalonePreset`** sets LOW quality and a 0.3 scale for Quest-class headsets.
+* With no XR running it renders for the camera's flat view, so XR scenes can be tried on a monitor.
+
+**Demo:** `demo/web_cloud_vr_demo.tscn`. In a headset, the left stick flies where you look, the right stick snap-turns, and the right trigger goes fast. Without a headset it runs flat (click to look, WASD/QE, Shift).
+
+**Project settings on this branch:** `xr/openxr/enabled`, `xr/shaders/enabled` (multiview), and `xr/openxr/startup_alert = false`. Without a headset runtime installed, Godot logs one harmless OpenXR error at startup.
+
+**Tested here:** the flat fallback (renders like the main demo) and the shared-view maths, using synthetic Quest-style and canted Index-style eye layouts: every pixel of both eyes lands inside the shared image with margin. **Not yet tested in a headset.** Things to check first:
+* Clouds sit still and line up in both eyes when you turn your head quickly.
+* The depth ladder fades the same in both eyes. Under Compatibility with multiview, check that the depth texture works; if it doesn't, try the Mobile renderer.
+* Frame time stays within budget (11 ms at 90 Hz). On standalone, start with `bolStandalonePreset`.
+
+**Not included yet:** the distant-cloud panorama for standalone headsets, and WebXR session start-up for VR in the browser. The renderer works with any XR interface, but the demo only starts OpenXR.
+
 ## Web notes
 
 * Export with the **nothreads** web template (the default); `export_presets.cfg` is included. The web build is about 34 MB, of which the Godot engine is 32 MB and the clouds 1.7 MB.
@@ -119,5 +140,7 @@ The grey "ladder" ships are placed 60 m in front of the cloud, then 30, 90 and 2
 * `web_clouds/WebCloudData.gd`: baked resource, texture building, CPU sampling
 * `web_clouds/shaders/web_cloud_march.gdshader`: raymarch pass (canvas_item)
 * `web_clouds/shaders/web_cloud_composite.gdshader`: depth-aware composite (spatial)
-* `demo/`: demo scene, fly camera, HUD, capture mode
+* `web_clouds/WebCloudVRRenderer.gd`: VR renderer (shared head view for both eyes)
+* `web_clouds/shaders/web_cloud_composite_vr.gdshader`: per-eye composite that looks up the shared cloud image by direction
+* `demo/`: demo scene, fly camera, HUD, capture mode; `web_cloud_vr_demo.tscn` + `WebCloudVRDemo.gd` for VR
 * `tools/bake_clouds.gd`: offline bake

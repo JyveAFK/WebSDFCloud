@@ -1,0 +1,65 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://demo/WebCloudVRDemo.gd" id="1_vrdemo"]
+[ext_resource type="Script" path="res://web_clouds/WebCloudVRRenderer.gd" id="2_vrclouds"]
+[ext_resource type="Resource" path="res://web_clouds/baked/web_cloud_data.res" id="3_data"]
+
+[sub_resource type="ProceduralSkyMaterial" id="Sky_mat"]
+sky_top_color = Color(0.36, 0.55, 0.95, 1)
+sky_horizon_color = Color(0.72, 0.8, 0.92, 1)
+ground_bottom_color = Color(0.2, 0.22, 0.27, 1)
+ground_horizon_color = Color(0.72, 0.8, 0.92, 1)
+sun_angle_max = 8.0
+
+[sub_resource type="Sky" id="Sky_1"]
+sky_material = SubResource("Sky_mat")
+
+[sub_resource type="Environment" id="Env_1"]
+background_mode = 2
+sky = SubResource("Sky_1")
+ambient_light_source = 3
+ambient_light_energy = 0.8
+tonemap_mode = 2
+tonemap_exposure = 0.9
+
+[node name="WebCloudVRDemo" type="Node3D"]
+script = ExtResource("1_vrdemo")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Env_1")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.7, -0.7, 0, 0.7, 0.7, 0, 0, 0)
+light_color = Color(1, 0.97, 0.92, 1)
+
+[node name="XROrigin3D" type="XROrigin3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2300, 0)
+
+[node name="XRCamera3D" type="XRCamera3D" parent="XROrigin3D"]
+near = 0.1
+far = 30000.0
+
+[node name="LeftHand" type="XRController3D" parent="XROrigin3D"]
+tracker = &"left_hand"
+
+[node name="RightHand" type="XRController3D" parent="XROrigin3D"]
+tracker = &"right_hand"
+
+[node name="WebCloudVRRenderer" type="Node" parent="." node_paths=PackedStringArray("nodSun")]
+script = ExtResource("2_vrclouds")
+nodSun = NodePath("../Sun")
+resCloudData = ExtResource("3_data")
+resSkyMaterial = SubResource("Sky_mat")
+
+[node name="Hud" type="CanvasLayer" parent="."]
+
+[node name="HudLabel" type="Label" parent="Hud"]
+offset_left = 12.0
+offset_top = 10.0
+offset_right = 1200.0
+offset_bottom = 60.0
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 0.8)
+theme_override_constants/outline_size = 4
+theme_override_font_sizes/font_size = 14
+text = "WebClouds VR"
