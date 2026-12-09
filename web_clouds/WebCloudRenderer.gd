@@ -26,6 +26,8 @@ signal ready_to_render
 signal clouds_settled
 ## Emitted when a fade (fade_in, fade_out or the startup fade) reaches its target.
 signal fade_finished(fltOpacity: float)
+## Emitted after the floating origin moved: the scene was shifted by -vc3Shift.
+signal origin_shifted(vc3Shift: Vector3)
 
 enum Quality { LOW, MEDIUM, HIGH }
 
@@ -47,7 +49,7 @@ enum Quality { LOW, MEDIUM, HIGH }
 		intQuality = value
 		_apply_quality()
 ## Cloud pass resolution relative to the screen.
-@export_range(0.2, 1.0, 0.05) var fltResolutionScale: float = 0.5
+@export_range(0.2, 1.0, 0.05) var fltResolutionScale: float = 0.75
 ## Blend with last frame (reprojected) for smooth, low-noise clouds.
 @export var bolTemporal: bool = true
 ## Store colour in half-float viewports (WebGL 2 needs EXT_color_buffer_half_float,
@@ -65,6 +67,28 @@ enum Quality { LOW, MEDIUM, HIGH }
 ## Soft: meshes fog in as they sink into a cloud. Hard: cloud entry depth cuts.
 @export var bolSoftDepth: bool = true
 
+@export_group("Floating origin")
+## Recentre the scene automatically when the camera gets far from the origin:
+## top-level Node3D children of nodWorldRoot move back by the camera's
+## horizontal position and the clouds stay in step. Off = call shift_origin()
+## yourself if your game already has its own floating origin.
+@export var bolAutoFloatingOrigin: bool = false
+## Horizontal distance from the origin that triggers a shift (metres).
+@export var fltOriginShiftDistance: float = 5000.0
+## Whose Node3D children are moved. Empty = the current scene's root.
+@export var nodWorldRoot: Node
+
+@export_group("Cloud shadows")
+## Clouds shade the meshes below them (screen-space, in the composite pass).
+## The whole lit colour is darkened, so emissive surfaces dim too.
+@export var bolCloudShadows: bool = false
+## 0..1 how dark full cloud cover makes a mesh in sunlight.
+@export_range(0.0, 1.0) var fltShadowStrength: float = 0.6
+## How quickly cloud density turns into shadow (per metre of base density).
+@export_range(0.0, 0.02, 0.0001) var fltShadowDensity: float = 0.003
+## Samples per pixel toward the sun (more = smoother shadow edges, slower).
+@export_range(2, 16) var intShadowSteps: int = 6
+
 @export_group("Debug")
 ## Off = fixed-step march with no empty-space skipping, to measure the SDF's benefit.
 @export var bolUseSdf: bool = true
@@ -78,6 +102,9 @@ enum Quality { LOW, MEDIUM, HIGH }
 @export_range(0.0, 1.0) var fltErosion: float = 0.6
 ## Extra erosion at cloud edges, for ragged rims.
 @export_range(0.0, 1.0) var fltEdgeErosion: float = 0.35
+## Detail noise frequencies (1 / metres): billows and wisps.
+@export var fltDetailScaleLow: float = 0.0011
+@export var fltDetailScaleHigh: float = 0.0038
 ## Brightness of direct sunlight on the clouds.
 @export var fltSunIntensity: float = 16.0
 ## Brightness of sky (ambient) light on the clouds.
@@ -119,6 +146,11 @@ var _nodLastCamera: Camera3D
 var _nodFoundSun: DirectionalLight3D
 ## Current cloud opacity 0..1 (linear; eased when applied).
 var fltOpacity: float = 0.0
+## Total floating-origin shift so far: local position + vc3WorldOffset = the
+## absolute position in cloud space. Kept in GDScript doubles.
+var vc3WorldOffset: Vector3 = Vector3.ZERO
+var _fltDaylight: float = 1.0
+var _vc3SunDirCurrent: Vector3 = Vector3.UP
 var _fltFadeTarget: float = 1.0
 var _fltFadeSeconds: float = 2.5
 var _bolFading: bool = false
@@ -300,8 +332,11 @@ func _process(fltDelta: float) -> void:
 		print("[WebClouds] Rendering clouds for camera %s%s" % [nodActiveCamera.get_path(), "" if nodActiveCamera == nodCamera else " (active camera)"])
 		_nodLastCamera = nodActiveCamera
 		_bolHistoryValid = false
-	var vc2iScreen := get_viewport().get_visible_rect().size
-	var vc2iWanted := Vector2i(maxi(roundi(vc2iScreen.x * fltResolutionScale), 16), maxi(roundi(vc2iScreen.y * fltResolutionScale), 16))
+	if bolAutoFloatingOrigin:
+		_auto_shift_origin(nodActiveCamera)
+
+	var dicView := _compute_view(nodActiveCamera)
+	var vc2iWanted: Vector2i = dicView["vc2iSize"]
 	if vc2iWanted != vc2iCloudSize:
 		vc2iCloudSize = vc2iWanted
 		for nodViewport in _nodViewportArray:
@@ -313,18 +348,13 @@ func _process(fltDelta: float) -> void:
 	var nodViewport := _nodViewportArray[intCurrent]
 	var resMaterial := _resMarchMaterialArray[intCurrent]
 
-	var trnCam := nodActiveCamera.global_transform
-	var matProjection := nodActiveCamera.get_camera_projection()
+	var trnCam: Transform3D = dicView["trnHead"]
+	var matProjection: Projection = dicView["matProjection"]
 	var matViewProj := matProjection * Projection(trnCam.affine_inverse())
 
-	resMaterial.set_shader_parameter("fltTileSize", resCloudData.fltTileSize)
-	resMaterial.set_shader_parameter("fltCloudBottom", resCloudData.fltCloudBottom)
-	resMaterial.set_shader_parameter("fltCloudTop", resCloudData.fltCloudTop)
-	resMaterial.set_shader_parameter("fltShapeSizeY", float(resCloudData.intSizeY))
-	resMaterial.set_shader_parameter("fltSdfRange", resCloudData.fltSdfRange)
-	resMaterial.set_shader_parameter("fltSdfMargin", resCloudData.get_sdf_margin())
+	_set_volume_uniforms(resMaterial)
 	resMaterial.set_shader_parameter("vc3CamPos", trnCam.origin)
-	resMaterial.set_shader_parameter("matCamBasis", trnCam.basis)
+	resMaterial.set_shader_parameter("matCamBasis", trnCam.basis.orthonormalized())
 	resMaterial.set_shader_parameter("matInvProjection", matProjection.inverse())
 	resMaterial.set_shader_parameter("matPrevViewProj", _matPrevViewProj)
 	resMaterial.set_shader_parameter("vc3PrevCamPos", _vc3PrevCamPos)
@@ -336,9 +366,12 @@ func _process(fltDelta: float) -> void:
 	resMaterial.set_shader_parameter("fltExtinction", fltExtinction)
 	resMaterial.set_shader_parameter("fltErosion", fltErosion)
 	resMaterial.set_shader_parameter("fltEdgeErosion", fltEdgeErosion)
+	resMaterial.set_shader_parameter("fltDetailScaleLow", fltDetailScaleLow)
+	resMaterial.set_shader_parameter("fltDetailScaleHigh", fltDetailScaleHigh)
+	resMaterial.set_shader_parameter("vc3DetailOffsetLow", _wrap_offset(vc3WorldOffset + _vc3DetailOffset, 1.0 / fltDetailScaleLow))
+	resMaterial.set_shader_parameter("vc3DetailOffsetHigh", _wrap_offset(vc3WorldOffset + _vc3DetailOffset * 2.0, 1.0 / fltDetailScaleHigh))
 	resMaterial.set_shader_parameter("fltMaxDistance", fltMaxDistance)
 	resMaterial.set_shader_parameter("fltFogDistance", fltFogDistance)
-	resMaterial.set_shader_parameter("vc3DetailOffset", _vc3DetailOffset)
 	resMaterial.set_shader_parameter("fltColorEncode", 1.0 if bolHdrStorage else 0.25)
 	resMaterial.set_shader_parameter("bolUseSdf", bolUseSdf)
 	resMaterial.set_shader_parameter("bolDebugSteps", bolDebugSteps)
@@ -350,6 +383,8 @@ func _process(fltDelta: float) -> void:
 	_resCompositeMaterial.set_shader_parameter("fltColorDecode", 1.0 if bolHdrStorage else 4.0)
 	_resCompositeMaterial.set_shader_parameter("fltCameraFar", nodActiveCamera.far)
 	_resCompositeMaterial.set_shader_parameter("bolSoftDepth", bolSoftDepth)
+	_set_shadow_uniforms()
+	_set_composite_view_uniforms(dicView)
 	_update_fade(fltDelta)
 	# Smoothstep easing: starts and ends gently.
 	_resCompositeMaterial.set_shader_parameter("fltCloudOpacity", fltOpacity * fltOpacity * (3.0 - 2.0 * fltOpacity))
@@ -358,6 +393,89 @@ func _process(fltDelta: float) -> void:
 	_vc3PrevCamPos = trnCam.origin
 	_bolHistoryValid = true
 	_intFrame += 1
+
+
+## The view the clouds are raymarched for this frame. Override for other
+## setups (the VR renderer uses one wide view covering both eyes).
+## Returns trnHead (Transform3D), matProjection (Projection), vc2iSize (cloud
+## image size, Vector2i).
+func _compute_view(nodActiveCamera: Camera3D) -> Dictionary:
+	var vc2Screen := get_viewport().get_visible_rect().size
+	return {
+		"trnHead": nodActiveCamera.global_transform,
+		"matProjection": nodActiveCamera.get_camera_projection(),
+		"vc2iSize": Vector2i(maxi(roundi(vc2Screen.x * fltResolutionScale), 16), maxi(roundi(vc2Screen.y * fltResolutionScale), 16)),
+	}
+
+
+## Extra composite uniforms that depend on the view (none for a flat camera).
+func _set_composite_view_uniforms(_dicView: Dictionary) -> void:
+	pass
+
+
+## Cloud volume placement, shared by the march and the shadow pass. Slab
+## heights become local; X/Z offset is wrapped to one tile so float32 stays
+## precise however far the world has been shifted.
+func _set_volume_uniforms(resMaterial: ShaderMaterial) -> void:
+	resMaterial.set_shader_parameter("fltTileSize", resCloudData.fltTileSize)
+	resMaterial.set_shader_parameter("fltCloudBottom", resCloudData.fltCloudBottom - vc3WorldOffset.y)
+	resMaterial.set_shader_parameter("fltCloudTop", resCloudData.fltCloudTop - vc3WorldOffset.y)
+	resMaterial.set_shader_parameter("vc2ShapeOffset", Vector2(fposmod(vc3WorldOffset.x, resCloudData.fltTileSize), fposmod(vc3WorldOffset.z, resCloudData.fltTileSize)))
+	resMaterial.set_shader_parameter("fltShapeSizeY", float(resCloudData.intSizeY))
+	resMaterial.set_shader_parameter("fltSdfRange", resCloudData.fltSdfRange)
+	resMaterial.set_shader_parameter("fltSdfMargin", resCloudData.get_sdf_margin())
+
+
+func _set_shadow_uniforms() -> void:
+	_resCompositeMaterial.set_shader_parameter("bolCloudShadows", bolCloudShadows)
+	if not bolCloudShadows:
+		return
+	_set_volume_uniforms(_resCompositeMaterial)
+	_resCompositeMaterial.set_shader_parameter("texShape", resCloudData.get_shape_texture())
+	_resCompositeMaterial.set_shader_parameter("vc3SunDir", _vc3SunDirCurrent)
+	# Shadows only matter while the sun is actually lighting the scene.
+	_resCompositeMaterial.set_shader_parameter("fltShadowStrength", fltShadowStrength * _fltDaylight)
+	_resCompositeMaterial.set_shader_parameter("fltShadowDensity", fltShadowDensity)
+	_resCompositeMaterial.set_shader_parameter("intShadowSteps", intShadowSteps)
+
+
+## Wraps each axis into 0..fltPeriod (noise and tile patterns repeat there).
+func _wrap_offset(vc3Offset: Vector3, fltPeriod: float) -> Vector3:
+	return Vector3(fposmod(vc3Offset.x, fltPeriod), fposmod(vc3Offset.y, fltPeriod), fposmod(vc3Offset.z, fltPeriod))
+
+
+# ---------------------------------------------------------------------------
+# Floating origin
+# ---------------------------------------------------------------------------
+
+## Tell the clouds the scene was moved by -vc3Shift (everything that was at P
+## is now at P - vc3Shift). Call this from your own floating-origin code right
+## after moving the scene; the clouds and the frame-to-frame blending stay
+## seamless. Not needed when bolAutoFloatingOrigin does the moving.
+func shift_origin(vc3Shift: Vector3) -> void:
+	vc3WorldOffset += vc3Shift
+	# Last frame's matrices expect old coordinates: old = new + shift.
+	_matPrevViewProj = _matPrevViewProj * Projection(Transform3D(Basis.IDENTITY, vc3Shift))
+	_vc3PrevCamPos -= vc3Shift
+	print("[WebClouds] Origin shifted by %s, total offset %s" % [vc3Shift, vc3WorldOffset])
+	origin_shifted.emit(vc3Shift)
+
+
+func _auto_shift_origin(nodActiveCamera: Camera3D) -> void:
+	var vc3Cam := nodActiveCamera.global_position
+	if Vector2(vc3Cam.x, vc3Cam.z).length() < fltOriginShiftDistance:
+		return
+	var vc3Shift := Vector3(vc3Cam.x, 0.0, vc3Cam.z)
+	var nodRoot := nodWorldRoot if nodWorldRoot != null else get_tree().current_scene
+	if nodRoot == null:
+		return
+	var intMoved := 0
+	for nodChild in nodRoot.get_children():
+		if nodChild is Node3D:
+			(nodChild as Node3D).global_position -= vc3Shift
+			intMoved += 1
+	print("[WebClouds] Auto floating origin: moved %d nodes" % intMoved)
+	shift_origin(vc3Shift)
 
 
 ## Sun direction, brightness and sky colours from the sun light (or a default
@@ -387,6 +505,8 @@ func _apply_lighting(resMaterial: ShaderMaterial) -> void:
 	var colAmbientBottom := colHorizon.lerp(Color(0.22, 0.24, 0.3), 0.6)
 	# Ambient never drops to zero: fltNightAmbient is the moon/starlight floor.
 	var fltAmbient := fltAmbientIntensity * lerpf(fltNightAmbient, 1.0, fltDaylight)
+	_vc3SunDirCurrent = vc3SunDir
+	_fltDaylight = fltDaylight
 	resMaterial.set_shader_parameter("vc3SunDir", vc3SunDir)
 	resMaterial.set_shader_parameter("vc3SunColor", vc3Sun)
 	resMaterial.set_shader_parameter("vc3AmbientTop", Vector3(colSkyTop.r, colSkyTop.g, colSkyTop.b) * fltAmbient)
@@ -420,10 +540,11 @@ func get_sun_light() -> DirectionalLight3D:
 # ---------------------------------------------------------------------------
 
 ## Signed distance in metres to the nearest cloud (negative inside).
+## vc3WorldPos is a scene position; the floating-origin offset is added for you.
 func get_cloud_distance(vc3WorldPos: Vector3) -> float:
-	return resCloudData.get_signed_distance(vc3WorldPos) if resCloudData else 1.0e9
+	return resCloudData.get_signed_distance(vc3WorldPos + vc3WorldOffset) if resCloudData else 1.0e9
 
 
 ## Base cloud density 0..1 at a world position.
 func get_cloud_density(vc3WorldPos: Vector3) -> float:
-	return resCloudData.get_density(vc3WorldPos) if resCloudData else 0.0
+	return resCloudData.get_density(vc3WorldPos + vc3WorldOffset) if resCloudData else 0.0

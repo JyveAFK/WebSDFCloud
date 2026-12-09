@@ -45,6 +45,8 @@ nodCamera = NodePath("../FlyCamera")
 nodSun = NodePath("../Sun")
 resCloudData = ExtResource("4_data")
 resSkyMaterial = SubResource("Sky_mat")
+bolAutoFloatingOrigin = true
+fltOriginShiftDistance = 8000.0
 
 [node name="Hud" type="CanvasLayer" parent="."]
 
