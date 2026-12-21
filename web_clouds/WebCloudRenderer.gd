@@ -40,7 +40,11 @@ enum Quality { LOW, MEDIUM, HIGH }
 ## Baked data. If empty or unbaked, a bake runs at startup.
 @export var resCloudData: WebCloudData
 ## Where a runtime bake is saved when running from the editor (empty = don't save).
+## A file that is already there is kept unless bolOverwriteBake is on.
 @export var strBakeSavePath: String = "res://web_clouds/baked/web_cloud_data.res"
+## Let a runtime bake replace an existing file at strBakeSavePath. Off = keep the
+## file and show a warning. Turn it off again once the new bake is saved.
+@export var bolOverwriteBake: bool = false
 
 @export_group("Quality")
 ## Ray march quality: steps per pixel (64 / 96 / 144) and shadow steps.
@@ -181,8 +185,22 @@ func _bake_at_runtime() -> void:
 	resBaker.progress_changed.connect(_on_bake_progress)
 	await resBaker.bake(resCloudData)
 	if strBakeSavePath != "" and OS.has_feature("editor"):
-		var intError := ResourceSaver.save(resCloudData, strBakeSavePath, ResourceSaver.FLAG_COMPRESS)
-		print("[WebClouds] Saved bake to %s (error %d)" % [strBakeSavePath, intError])
+		_save_bake()
+
+
+## Saves the new bake, but never replaces an existing file unless bolOverwriteBake is on.
+func _save_bake() -> void:
+	var bolFileExists := ResourceLoader.exists(strBakeSavePath)
+	if bolFileExists and not bolOverwriteBake:
+		push_warning("[WebClouds] New bake NOT saved: %s already exists and was kept. To replace it, turn on bolOverwriteBake on the WebCloudRenderer node, or set strBakeSavePath to a new file." % strBakeSavePath)
+		return
+	var intError := ResourceSaver.save(resCloudData, strBakeSavePath, ResourceSaver.FLAG_COMPRESS)
+	if intError != OK:
+		push_error("[WebClouds] Could not save the bake to %s: %s" % [strBakeSavePath, error_string(intError)])
+	elif bolFileExists:
+		push_warning("[WebClouds] Replaced the existing bake at %s. Turn bolOverwriteBake off again to protect it." % strBakeSavePath)
+	else:
+		print("[WebClouds] Saved bake to %s" % strBakeSavePath)
 
 
 func _on_bake_progress(strStage: String, fltProgress: float) -> void:
