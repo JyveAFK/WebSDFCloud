@@ -86,8 +86,8 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 
 ### Baking new clouds
 
-* In the editor: change the seed or the *Generation* settings on a new `WebCloudData` and run the scene with it. It bakes on startup with progress in the HUD and console, then saves to `strBakeSavePath`.
-* Offline: `godot --headless --path . --script res://tools/bake_clouds.gd -- <seed>` (about 4 s).
+* In the editor: change the seed or the *Generation* settings on a new `WebCloudData` and run the scene with it. It bakes on startup with progress in the HUD and console, then saves to `strBakeSavePath`. If a file is already there, it is kept and a warning appears in the debugger. To save the new bake, turn on `bolOverwriteBake` on the renderer, or set `strBakeSavePath` to a new file.
+* Offline: `godot --headless --path . --script res://tools/bake_clouds.gd -- <seed>` (about 4 s). This always replaces the shipped bake.
 * At runtime on the web: the bake spreads over frames (12 ms per frame) so the page never freezes. It is faster and smaller to ship a pre-baked `.res`.
 
 ## Demo controls
