@@ -177,6 +177,10 @@ var _dicLastLights: Dictionary = {}
 var _fltFadeTarget: float = 1.0
 var _fltFadeSeconds: float = 2.5
 var _bolFading: bool = false
+## True while faded out completely: nothing is rendered.
+var _bolHidden: bool = false
+## Frame number before which a fade holds still.
+var _intFadeStartFrame: int = 0
 var _bolSkipStartupFade: bool = false
 var _intLightSteps: int = 5
 var _fltStepBase: float = 70.0
@@ -193,6 +197,7 @@ func _ready() -> void:
 	_apply_quality()
 	# Start invisible and fade in once the first few frames have rendered.
 	fltOpacity = 0.0 if fltFadeInSeconds > 0.0 else 1.0
+	_intFadeStartFrame = intFadeDelayFrames
 	fade_to(1.0, 0.0 if _bolSkipStartupFade else fltFadeInSeconds)
 	bolReady = true
 	print("[WebClouds] Renderer ready: quality %s, scale %.2f, HDR storage %s" % [Quality.keys()[intQuality], fltResolutionScale, bolHdrStorage])
@@ -301,7 +306,8 @@ func fade_in(fltSeconds: float = fltFadeInSeconds) -> void:
 	fade_to(1.0, fltSeconds)
 
 
-## Fade the clouds out (to invisible) over fltSeconds.
+## Fade the clouds out (to invisible) over fltSeconds. Once invisible they cost
+## almost nothing until the next fade.
 func fade_out(fltSeconds: float = fltFadeInSeconds) -> void:
 	fade_to(0.0, fltSeconds)
 
@@ -315,7 +321,7 @@ func fade_to(fltTarget: float, fltSeconds: float) -> void:
 
 func _update_fade(fltDelta: float) -> void:
 	# Hold at the starting opacity until the clouds have rendered a few frames.
-	if not _bolFading or _intFrame < intFadeDelayFrames:
+	if not _bolFading or _intFrame < _intFadeStartFrame:
 		return
 	if _fltFadeSeconds <= 0.0:
 		fltOpacity = _fltFadeTarget
@@ -371,16 +377,30 @@ func _process(fltDelta: float) -> void:
 		_bolHistoryValid = false
 	if bolAutoFloatingOrigin:
 		_auto_shift_origin(nodActiveCamera)
+	_vc3DetailOffset += vc3Wind * fltDelta
+
+	# Faded out: nothing to see, so don't march. The sky still follows the sun.
+	var bolHidden := fltOpacity <= 0.0 and not _bolFading
+	if bolHidden != _bolHidden:
+		_bolHidden = bolHidden
+		_nodComposite.visible = not bolHidden
+		_bolHistoryValid = false
+		# Coming back: let the blending settle again before anything shows.
+		_intFadeStartFrame = _intFrame + intFadeDelayFrames
+		print("[WebClouds] %s" % ("Faded out: cloud rendering paused" if bolHidden else "Cloud rendering resumed"))
+	if bolHidden:
+		_apply_lighting(_resMarchMaterialArray[0])
+		return
 
 	var dicView := _compute_view(nodActiveCamera)
 	var vc2iWanted: Vector2i = dicView["vc2iSize"]
 	if vc2iWanted != vc2iCloudSize:
 		vc2iCloudSize = vc2iWanted
 		for nodViewport in _nodViewportArray:
-			nodViewport.size = Vector2i(vc2iCloudSize.x * 2, vc2iCloudSize.y)
+			# Colour, with half-size depth beside it (see web_cloud_march).
+			nodViewport.size = Vector2i(vc2iCloudSize.x + ((vc2iCloudSize.x + 1) >> 1), vc2iCloudSize.y)
 		_bolHistoryValid = false
 
-	_vc3DetailOffset += vc3Wind * fltDelta
 	var intCurrent := _intFrame % 2
 	var nodViewport := _nodViewportArray[intCurrent]
 	var resMaterial := _resMarchMaterialArray[intCurrent]
@@ -390,6 +410,7 @@ func _process(fltDelta: float) -> void:
 	var matViewProj := matProjection * Projection(trnCam.affine_inverse())
 
 	_set_volume_uniforms(resMaterial)
+	resMaterial.set_shader_parameter("vc2iColorSize", vc2iCloudSize)
 	resMaterial.set_shader_parameter("vc3CamPos", trnCam.origin)
 	resMaterial.set_shader_parameter("matCamBasis", trnCam.basis.orthonormalized())
 	resMaterial.set_shader_parameter("matInvProjection", matProjection.inverse())
@@ -421,6 +442,7 @@ func _process(fltDelta: float) -> void:
 	nodViewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 	_resCompositeMaterial.set_shader_parameter("texCloud", nodViewport.get_texture())
+	_resCompositeMaterial.set_shader_parameter("vc2iColorSize", vc2iCloudSize)
 	_resCompositeMaterial.set_shader_parameter("fltColorDecode", 1.0 if bolHdrStorage else 4.0)
 	_resCompositeMaterial.set_shader_parameter("fltCameraFar", nodActiveCamera.far)
 	_resCompositeMaterial.set_shader_parameter("bolSoftDepth", bolSoftDepth)

@@ -15,9 +15,9 @@ WebCloudData (baked once, 1.7 MB)
   visual SDF (CPU only)          distance to the visible surface, for gameplay
 
 Each frame
-  SubViewport A or B (half-float, 2x wide, scale 0.5)   <- the two take turns
-    left half : raymarch -> colour, blended with last frame (reprojected)
-    right half: cheap march -> cloud entry depth + 50%-opaque depth (16-bit packed)
+  SubViewport A or B (half-float, 1.5x wide, scale 0.75)   <- the two take turns
+    left      : raymarch -> colour, blended with last frame (reprojected)
+    top right : half-size, unlit march -> cloud entry depth + 50%-opaque depth (16-bit packed)
   Composite quad in the 3D scene
     reads the scene depth texture, upsamples the clouds 4 taps at a time,
     and hides/fogs cloud against meshes using the rough cloud depth
@@ -49,7 +49,7 @@ On a real GPU expect far higher frame rates. Press **K** in the demo to compare 
 
 The composite quad is created at runtime and draws last (render priority max).
 
-The clouds fade in when they're ready instead of popping in: `fltFadeInSeconds` (default 2.5, 0 = off) after `intFadeDelayFrames` frames. Call `fade_in(seconds)`, `fade_out(seconds)` or `fade_to(opacity, seconds)` at any time; `fade_finished` fires when a fade completes.
+The clouds fade in when they're ready instead of popping in: `fltFadeInSeconds` (default 2.5, 0 = off) after `intFadeDelayFrames` frames. While fully faded out the clouds are not rendered, so hiding them with `fade_out()` also saves their cost. Call `fade_in(seconds)`, `fade_out(seconds)` or `fade_to(opacity, seconds)` at any time; `fade_finished` fires when a fade completes.
 
 ### Waiting for the clouds behind a loading screen
 

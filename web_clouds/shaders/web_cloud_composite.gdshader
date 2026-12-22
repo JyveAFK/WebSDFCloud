@@ -7,6 +7,8 @@ render_mode unshaded, depth_test_disabled, depth_draw_never, cull_disabled, fog_
 uniform sampler2D texSceneDepth : hint_depth_texture, filter_nearest, repeat_disable;
 uniform sampler2D texCloud : filter_nearest, repeat_disable;
 
+// Size of the colour part of texCloud; the half-size depth part sits right of it.
+uniform ivec2 vc2iColorSize = ivec2(8, 8);
 uniform float fltDepthEncodeMax = 80000.0;
 uniform float fltColorDecode = 1.0;
 uniform float fltCameraFar = 4000.0;
@@ -56,38 +58,53 @@ void fragment() {
 		fltShadow = cloud_shadow(vc3WorldPos) * fltShadowStrength * fltCloudOpacity;
 	}
 
-	ivec2 vc2iSize = textureSize(texCloud, 0);
-	ivec2 vc2iHalf = ivec2(vc2iSize.x / 2, vc2iSize.y);
-	// The cloud image has y down like the screen.
-	vec2 vc2Pos = SCREEN_UV * vec2(vc2iHalf) - 0.5;
+	// Colour: 4 weighted taps. The cloud image has y down like the screen.
+	vec2 vc2Pos = SCREEN_UV * vec2(vc2iColorSize) - 0.5;
 	ivec2 vc2iBase = ivec2(floor(vc2Pos));
-	vec2 vc2Frac = vc2Pos - floor(vc2Pos);
+	vec2 vc2Frac = fract(vc2Pos);
+	// Depth: the same at half size, to the right of the colour.
+	ivec2 vc2iDepthSize = (vc2iColorSize + 1) / 2;
+	vec2 vc2DepthPos = SCREEN_UV * vec2(vc2iDepthSize) - 0.5;
+	ivec2 vc2iDepthBase = ivec2(floor(vc2DepthPos));
+	vec2 vc2DepthFrac = fract(vc2DepthPos);
 
 	vec4 vc4Sum = vec4(0.0);
+	float fltVisibleSum = 0.0;
+	float fltVisibleWeight = 0.0;
 	float fltDebug = 0.0;
 	for (int intTap = 0; intTap < 4; intTap++) {
 		ivec2 vc2iOffset = ivec2(intTap & 1, intTap >> 1);
-		ivec2 vc2iTap = clamp(vc2iBase + vc2iOffset, ivec2(0), vc2iHalf - 1);
 		vec2 vc2W = mix(1.0 - vc2Frac, vc2Frac, vec2(vc2iOffset));
-		float fltWeight = vc2W.x * vc2W.y;
-		vec4 vc4Col = texelFetch(texCloud, vc2iTap, 0);
-		vec4 vc4Dep = texelFetch(texCloud, vc2iTap + ivec2(vc2iHalf.x, 0), 0);
+		vc4Sum += vc2W.x * vc2W.y * texelFetch(texCloud, clamp(vc2iBase + vc2iOffset, ivec2(0), vc2iColorSize - 1), 0);
+		if (bolSky && intDebugView == 0) {
+			continue;
+		}
+		vec2 vc2D = mix(1.0 - vc2DepthFrac, vc2DepthFrac, vec2(vc2iOffset));
+		// Never quite zero, so a cloud seen by only one tap still counts.
+		float fltWeight = vc2D.x * vc2D.y + 1e-3;
+		vec4 vc4Dep = texelFetch(texCloud, clamp(vc2iDepthBase + vc2iOffset, ivec2(0), vc2iDepthSize - 1) + ivec2(vc2iColorSize.x, 0), 0);
 		float fltEntry = decode_depth(unpack16(vc4Dep.rg));
 		float fltHalf = decode_depth(unpack16(vc4Dep.ba));
-		// How much of this cloud sample lies in front of the mesh.
-		float fltVisible = 1.0;
-		if (!bolSky) {
-			if (fltEntry < 0.0) {
-				fltVisible = 0.0;
-			} else if (bolSoftDepth) {
-				float fltThickness = max(2.0 * (max(fltHalf, fltEntry) - fltEntry), fltMinSoftThickness);
-				fltVisible = clamp((fltSceneDist - fltEntry) / fltThickness, 0.0, 1.0);
-			} else {
-				fltVisible = fltSceneDist > fltEntry ? 1.0 : 0.0;
-			}
+		fltDebug += fltWeight * (fltEntry < 0.0 ? 1.0 : fltEntry / 20000.0);
+		if (fltEntry < 0.0) {
+			continue;  // no cloud here, so it says nothing about where cloud is
 		}
-		vc4Sum += fltWeight * fltVisible * vc4Col;
-		fltDebug += fltWeight * (intDebugView == 1 ? (fltEntry < 0.0 ? 1.0 : fltEntry / 20000.0) : fltVisible);
+		// How much of the cloud at this tap lies in front of the mesh. Blending
+		// this, not the depths, keeps edges free of in-between distances.
+		float fltVisible = 1.0;
+		if (bolSoftDepth) {
+			float fltThickness = max(2.0 * (max(fltHalf, fltEntry) - fltEntry), fltMinSoftThickness);
+			fltVisible = clamp((fltSceneDist - fltEntry) / fltThickness, 0.0, 1.0);
+		} else {
+			fltVisible = fltSceneDist > fltEntry ? 1.0 : 0.0;
+		}
+		fltVisibleSum += fltWeight * fltVisible;
+		fltVisibleWeight += fltWeight;
+	}
+	float fltInFront = bolSky ? 1.0 : (fltVisibleWeight > 0.0 ? fltVisibleSum / fltVisibleWeight : 0.0);
+	vc4Sum *= fltInFront;
+	if (intDebugView == 2) {
+		fltDebug = fltInFront;
 	}
 	if (intDebugView > 0) {
 		ALBEDO = vec3(fltDebug);
