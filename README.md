@@ -4,7 +4,14 @@ Volumetric clouds for Godot's **Compatibility renderer**, so they run in a **web
 
 It also runs under **Forward+ and Mobile**: the composite shader picks the right depth convention for the active renderer (not yet tested there). If you use TAA or FSR2 under Forward+, expect slight smearing of clouds over moving meshes, because the composite quad writes no motion vectors.
 
-Open the project and run it. The demo scene is `demo/web_cloud_demo.tscn`.
+Open the project and run it. There are two demos:
+
+| Key | Demo | Scene |
+| --- | --- | --- |
+| **F1** | Clouds (starts first) | `demo/web_cloud_demo.tscn` |
+| **F2** | Dust storm | `demo/web_cloud_storm_demo.tscn` |
+
+Press the key, or click its name at the bottom left (**H** hides it with the rest of the text). Each demo shows a "please wait" screen until its clouds are finished (the picture is `demo/loading_screen.png`, also used as the start-up splash); `demo/DemoShell.gd` is a working example of that for your own game.
 
 ## How it works
 
@@ -158,5 +165,5 @@ The grey "ladder" ships are placed 60 m in front of the cloud, then 30, 90 and 2
 * `web_clouds/WebCloudData.gd`: baked resource, texture building, CPU sampling
 * `web_clouds/shaders/web_cloud_march.gdshader`: raymarch pass (canvas_item)
 * `web_clouds/shaders/web_cloud_composite.gdshader`: depth-aware composite (spatial)
-* `demo/`: demo scene, fly camera, HUD, capture mode
+* `demo/`: demo scenes, fly camera, HUD, capture mode, loading screen and demo switching (`DemoShell.gd`)
 * `tools/bake_clouds.gd`: offline bake

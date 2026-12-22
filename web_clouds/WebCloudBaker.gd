@@ -23,6 +23,15 @@ var intFrameBudgetMsec: int = 12
 var bolCancel: bool = false
 var strStage: String = ""
 var fltProgress: float = 0.0
+## Progress through the whole bake 0..1 (fltProgress restarts for every stage).
+var fltOverall: float = 0.0
+
+## Stages in each kind of bake, for fltOverall: 12 distance passes plus the rest.
+const intCloudStages := 18
+const intFrontStages := 15
+var _intStageCount: int = intCloudStages
+var _intStage: int = 0
+
 
 var _intLastYieldMsec: int = 0
 var _intLastLogMsec: int = 0
@@ -38,6 +47,9 @@ func bake(resData: WebCloudData) -> void:
 	var intStartMsec := Time.get_ticks_msec()
 	_intLastYieldMsec = intStartMsec
 	var intCount := resData.intSizeX * resData.intSizeY * resData.intSizeZ
+	_intStageCount = intCloudStages
+	_intStage = 0
+	fltOverall = 0.0
 	print("[WebClouds] Bake start: seed %d, volume %dx%dx%d (%d voxels), tile %.0f m" % [resData.intSeed, resData.intSizeX, resData.intSizeY, resData.intSizeZ, intCount, resData.fltTileSize])
 
 	var fltFieldArray := PackedFloat32Array()
@@ -62,6 +74,9 @@ func bake_front(resFront: WebCloudFrontData) -> void:
 	var intStartMsec := Time.get_ticks_msec()
 	_intLastYieldMsec = intStartMsec
 	var intCount := resFront.intSizeX * resFront.intSizeY * resFront.intSizeZ
+	_intStageCount = intFrontStages
+	_intStage = 0
+	fltOverall = 0.0
 	print("[WebClouds] Front bake start: seed %d, volume %dx%dx%d (%d voxels)" % [resFront.intSeed, resFront.intSizeX, resFront.intSizeY, resFront.intSizeZ, intCount])
 	var fltFieldArray := PackedFloat32Array()
 	fltFieldArray.resize(intCount)
@@ -524,8 +539,11 @@ func _images_to_bytes(resImageArray: Array) -> PackedByteArray:
 # ---------------------------------------------------------------------------
 
 func _set_progress(strNewStage: String, fltNewProgress: float, bolForceLog: bool = false) -> void:
+	if strNewStage != strStage:
+		_intStage += 1
 	strStage = strNewStage
 	fltProgress = fltNewProgress
+	fltOverall = clampf((_intStage - 1 + fltProgress) / _intStageCount, fltOverall, 1.0)
 	progress_changed.emit(strStage, fltProgress)
 	var intNow := Time.get_ticks_msec()
 	if bolForceLog or intNow - _intLastLogMsec > 1000:
