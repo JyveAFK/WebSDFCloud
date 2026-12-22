@@ -43,6 +43,8 @@ baker and both shaders.
   `--capture` screenshots) and `FlyCamera.gd`.
 - `demo/web_cloud_storm_demo.tscn` with `WebCloudStormDemo.gd`: a colony, the dust wall, lights and
   lightning. Also has `--capture`.
+- `demo/DemoShell.gd` is in every demo scene: the loading screen until the clouds are finished, and the
+  F1 / F2 bar. New demos are listed at the top of it.
 - `tools/bake_clouds.gd` bakes without a display and overwrites the shipped bake. It takes a seed only;
   the other generation settings are the defaults in `WebCloudData.gd`. `front <seed> <file name>` bakes
   a dust wall instead.

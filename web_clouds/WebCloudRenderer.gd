@@ -143,6 +143,8 @@ var bolReady: bool = false
 ## True once clouds_settled has fired: the clouds look finished.
 var bolSettled: bool = false
 var strBakeStage: String = ""
+## Progress through a whole runtime bake, 0..1 (fltBakeProgress is per stage).
+var fltBakeOverall: float = 0.0
 var fltBakeProgress: float = 0.0
 ## Last frame's settings, for HUDs.
 var vc2iCloudSize: Vector2i = Vector2i.ZERO
@@ -207,6 +209,7 @@ func _ready() -> void:
 func _bake_at_runtime() -> void:
 	var resBaker := WebCloudBaker.new(get_tree(), 12)
 	resBaker.progress_changed.connect(_on_bake_progress)
+	resBaker.progress_changed.connect(func(_strStage: String, _fltProgress: float) -> void: fltBakeOverall = resBaker.fltOverall)
 	await resBaker.bake(resCloudData)
 	if strBakeSavePath != "" and OS.has_feature("editor"):
 		_save_bake()
@@ -355,7 +358,7 @@ func get_forming_progress() -> float:
 	if bolSettled:
 		return 1.0
 	if not bolReady:
-		return 0.8 * fltBakeProgress
+		return 0.8 * fltBakeOverall
 	var fltFrames := float(mini(_intFrame, intFadeDelayFrames)) / float(maxi(intFadeDelayFrames, 1))
 	return 0.8 + 0.1 * fltFrames + 0.1 * fltOpacity
 

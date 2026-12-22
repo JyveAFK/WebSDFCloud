@@ -7,6 +7,7 @@
 [ext_resource type="Resource" path="res://web_clouds/baked/web_cloud_data.res" id="5_data"]
 [ext_resource type="Resource" path="res://web_clouds/baked/web_cloud_front.res" id="6_front_a"]
 [ext_resource type="Resource" path="res://web_clouds/baked/web_cloud_front_b.res" id="7_front_b"]
+[ext_resource type="Script" path="res://demo/DemoShell.gd" id="8_shell"]
 
 [sub_resource type="ProceduralSkyMaterial" id="Sky_mat"]
 sun_angle_max = 6.0
@@ -62,3 +63,8 @@ theme_override_colors/font_outline_color = Color(0, 0, 0, 0.8)
 theme_override_constants/outline_size = 4
 theme_override_font_sizes/font_size = 14
 text = "WebClouds storm"
+
+[node name="DemoShell" type="CanvasLayer" parent="." node_paths=PackedStringArray("nodClouds", "nodFront")]
+script = ExtResource("8_shell")
+nodClouds = NodePath("../WebCloudRenderer")
+nodFront = NodePath("../DustFront")

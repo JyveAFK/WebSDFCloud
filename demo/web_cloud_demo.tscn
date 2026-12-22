@@ -1,9 +1,10 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene format=3]
 
 [ext_resource type="Script" path="res://demo/WebCloudDemo.gd" id="1_demo"]
 [ext_resource type="Script" path="res://demo/FlyCamera.gd" id="2_fly"]
 [ext_resource type="Script" path="res://web_clouds/WebCloudRenderer.gd" id="3_clouds"]
 [ext_resource type="Resource" path="res://web_clouds/baked/web_cloud_data.res" id="4_data"]
+[ext_resource type="Script" path="res://demo/DemoShell.gd" id="8_shell"]
 
 [sub_resource type="ProceduralSkyMaterial" id="Sky_mat"]
 sky_top_color = Color(0.36, 0.55, 0.95, 1)
@@ -60,3 +61,7 @@ theme_override_colors/font_outline_color = Color(0, 0, 0, 0.8)
 theme_override_constants/outline_size = 4
 theme_override_font_sizes/font_size = 14
 text = "WebClouds"
+
+[node name="DemoShell" type="CanvasLayer" parent="." node_paths=PackedStringArray("nodClouds")]
+script = ExtResource("8_shell")
+nodClouds = NodePath("../WebCloudRenderer")
