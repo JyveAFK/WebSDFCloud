@@ -1,6 +1,9 @@
 extends SceneTree
 ## Offline bake: godot --headless --path <project> --script res://tools/bake_clouds.gd -- [seed]
 ## Writes res://web_clouds/baked/web_cloud_data.res
+##
+## Storm fronts: ... -- front <seed> [output name]
+## Writes res://web_clouds/baked/<output name>.res (default web_cloud_front)
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -8,6 +11,10 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var strArgArray := OS.get_cmdline_user_args()
+	if strArgArray.size() > 0 and strArgArray[0] == "front":
+		await _bake_front(strArgArray)
+		quit()
+		return
 	var resData := WebCloudData.new()
 	if strArgArray.size() > 0:
 		resData.intSeed = int(strArgArray[0])
@@ -18,6 +25,17 @@ func _run() -> void:
 	var intError := ResourceSaver.save(resData, strPath, ResourceSaver.FLAG_COMPRESS)
 	print("[WebClouds] Saved %s (error %d)" % [strPath, intError])
 	quit()
+
+
+func _bake_front(strArgArray: PackedStringArray) -> void:
+	var resFront := WebCloudFrontData.new()
+	if strArgArray.size() > 1:
+		resFront.intSeed = int(strArgArray[1])
+	var strName := strArgArray[2] if strArgArray.size() > 2 else "web_cloud_front"
+	await WebCloudBaker.new(null, 0).bake_front(resFront)
+	var strPath := "res://web_clouds/baked/%s.res" % strName
+	var intError := ResourceSaver.save(resFront, strPath, ResourceSaver.FLAG_COMPRESS)
+	print("[WebClouds] Saved %s (error %d)" % [strPath, intError])
 
 
 func _report(resData: WebCloudData) -> void:

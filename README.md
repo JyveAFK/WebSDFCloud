@@ -75,6 +75,32 @@ Either way, the clouds and the frame-to-frame blending carry on without a seam. 
 
 Turn on `bolCloudShadows` and meshes darken where clouds sit between them and the sun. The composite marches the cloud volume toward the sun from each mesh pixel (`intShadowSteps`, default 6). `fltShadowStrength` (default 0.6) sets how dark full cover gets, and `fltShadowDensity` sets how quickly cloud turns into shadow. Shadows fade with the sun's daylight and with the cloud fade. This is a screen-space approximation: it darkens the whole lit colour, so emissive parts dim too, and the meshes' own lighting is unchanged.
 
+### Moving dust wall (storm front)
+
+`WebCloudFront` is a dust or fog bank that touches the ground and rolls across the scene. Try it in `demo/web_cloud_storm_demo.tscn`.
+
+1. Add a `Node3D`, attach `WebCloudFront.gd` and give it `web_clouds/baked/web_cloud_front.res` (or nothing: it bakes its own at start-up, about 2 s of work).
+2. Place it where the middle of the wall should meet the ground. The wall faces and moves along the node's **-Z**, at `fltSpeed` metres per second.
+3. For a cloudless planet, turn off `bolCloudLayer` on the `WebCloudRenderer`.
+
+* **Moving needs no re-bake.** The same baked shape is sampled through the node's transform. Cloud shadows, the floating origin and the gameplay queries follow it.
+* **It boils.** Billows climb the face and roll back over the top at `fltRollSpeed`.
+* **Look:** `colDust`, `fltExtinction` and the erosion settings. `fltStrength` thins the whole wall out, to 0 = gone.
+* **Changing shape:** `morph_to(resData, seconds)` blends to another baked shape, `bake_and_morph(seed, seconds)` bakes one in the background first, and `resMorphDataArray` with `fltMorphInterval` cycles by itself. Shapes must have the same box size.
+* **Camera inside:** `fltEngulfed` (0..1) and `engulfed_changed` tell you when the dust arrives. Set `nodWorldEnvironment` and its fog, ambient light and sky brown out too, then return to their own values.
+* **New shapes:** `godot --headless --path . --script res://tools/bake_clouds.gd -- front <seed> <file name>`. Height, slope, curve and bulge size are settings on `WebCloudFrontData`.
+
+Only the nearest visible front is drawn.
+
+### Lights in the clouds and dust
+
+Attach `WebCloudLight.gd` to an `OmniLight3D`. It lights meshes as usual, and the fog around it glows: wide and dim when the light is deep inside, a bright core near the surface, with denser billows dark in front and lit at the rims.
+
+* `light_color` and `light_energy` drive both. `fltFogEnergy` scales only the glow, `fltFogRange` is its reach (separate from `omni_range`; it usually wants to be much larger), and `fltFogCoreSize` softens the core.
+* `bolFogShadows` off is cheaper and gives an even halo.
+* `flash(peak_energy, seconds)` is for lightning and weapon fire. Flashes are at full brightness on their first frame and leave no trail.
+* The renderer draws the strongest lights near the camera: `intMaxFogLights` (6), or `intMaxFogLightsWeb` (3) in a web export. `fltFogLightDimming` sets how deep a light can be and still show.
+
 ### Gameplay queries (CPU, cheap)
 
 ```gdscript
@@ -120,6 +146,7 @@ The grey "ladder" ships are placed 60 m in front of the cloud, then 30, 90 and 2
 
 ## Known limits / next steps
 
+* **Storm front and fog lights are only tested in Compatibility** (desktop and a web export), not Forward+ or Mobile. In software rendering the wall added about 60% to a frame and the storm demo's lights another 15 to 25%.
 * **One 20 km tile repeated.** Fine for a prototype; the 3x3 streamed cells from your other cloud projects would remove the repetition (bake one shape volume per cell and pick the texture per ray segment, or atlas them).
 * **Depth is per low-res pixel.** At mesh silhouettes the 4-tap composite keeps halos small but not zero. The default scale is now 0.75 for tighter edges; 0.5 is about 2.2x cheaper if you need the speed.
 * **Your PaintedClouds points** can feed this baker directly: `_scatter_and_splat` only needs a list of spheres (centre, radius, base height).

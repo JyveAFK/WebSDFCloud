@@ -9,6 +9,8 @@ Where things are. What it does, its settings, demo keys and known limits: [READM
 - `WebCloudRenderer` (node) loads that data, or bakes it at start-up. It builds everything else in
   code: two SubViewports that take turns running the march shader, and one full-screen quad with the
   composite shader.
+- `WebCloudFront` (a moving dust wall) and `WebCloudLight` (lights that glow in fog) are optional scene
+  nodes. They join a group; the renderer finds them there every frame and passes them to the shaders.
 - The march shader draws cloud colour in the left half of its image and rough cloud depth in the right
   half. The composite shader reads both, compares them with the scene's depth, and adds cloud shadows.
 - Every frame the renderer reads the camera and sun and sends all shader values from `_process()`.
@@ -20,12 +22,18 @@ Where things are. What it does, its settings, demo keys and known limits: [READM
 | `WebCloudRenderer.gd` | The node you add. In order: settings, start-up and baking, building viewports and quad, quality, fades and "settled" signals, per frame, floating origin, lighting, gameplay queries. | Data, baker, both shaders, your camera, sun and sky material |
 | `WebCloudData.gd` | The baked resource: generation settings, stored bytes, 3D textures, and distance and density lookups on the CPU. | Filled by the baker; read by the renderer and demo |
 | `WebCloudBaker.gd` | Makes the data in stages: scatter blobs, mid-level deck, distance field, detail noise. Pauses between frames when given a SceneTree. | Used by the renderer and `tools/bake_clouds.gd` |
-| `shaders/web_cloud_march.gdshader` | Ray march, cloud lighting, blending with the last frame, depth packing. | Runs in the SubViewports |
+| `WebCloudFront.gd` | Dust wall node: movement, rolling, morphing between shapes, camera-inside effects, its own queries. | Its front data; found by the renderer |
+| `WebCloudFrontData.gd` | Baked shape of one dust wall: a single box that does not repeat. Extends `WebCloudData`. | Filled by `bake_front()` in the baker |
+| `WebCloudLight.gd` | Script for an `OmniLight3D` that also lights fog; `flash()`. | Found by the renderer |
+| `shaders/web_cloud_march.gdshader` | Ray march through the cloud tile and the dust wall, sun and point lighting, blending with the last frame, depth packing. | Runs in the SubViewports |
 | `shaders/web_cloud_composite.gdshader` | Upsamples the clouds and hides or fogs them against meshes; depth debug views. | Runs on the quad |
-| `shaders/web_cloud_shadow.gdshaderinc` | Cloud shadows on meshes. | Included by the composite |
+| `shaders/web_cloud_shadow.gdshaderinc` | Cloud and dust shadows on meshes. | Included by the composite |
+| `shaders/web_cloud_front.gdshaderinc` | Where the dust wall is and how to sample it. | Included by the march and the shadow file |
+| `baked/web_cloud_front.res`, `baked/web_cloud_front_b.res` | Two dust wall shapes. Generated. | |
 | `baked/web_cloud_data.res` | The shipped bake. Generated: remake it, don't edit it. | |
 
-Keep in step: the depth packing (`encode_depth()` in the march, `decode_depth()` in the composite, and
+Keep in step: the light array size (`intShaderLights` in the renderer, `intMaxLights` in the march); the
+depth packing (`encode_depth()` in the march, `decode_depth()` in the composite, and
 `fltDepthEncodeMax` in both), and the `R` = distance, `G` = density layout shared by the data, the
 baker and both shaders.
 
@@ -33,8 +41,11 @@ baker and both shaders.
 
 - `demo/web_cloud_demo.tscn` (the main scene) with `WebCloudDemo.gd` (test ships, keys, HUD, sun,
   `--capture` screenshots) and `FlyCamera.gd`.
+- `demo/web_cloud_storm_demo.tscn` with `WebCloudStormDemo.gd`: a colony, the dust wall, lights and
+  lightning. Also has `--capture`.
 - `tools/bake_clouds.gd` bakes without a display and overwrites the shipped bake. It takes a seed only;
-  the other generation settings are the defaults in `WebCloudData.gd`.
+  the other generation settings are the defaults in `WebCloudData.gd`. `front <seed> <file name>` bakes
+  a dust wall instead.
 - There are no automated tests. `--capture` saves pictures and prints image differences to read.
 
 ## Using it in another project
@@ -53,6 +64,10 @@ Names carry a type prefix (`flt`, `int`, `bol`, `vc3`, `nod`, `res`); keep to th
   Changing them on data that is already baked does nothing until it is rebaked.
 - **Cloud shapes themselves:** `_scatter_and_splat()` and `_add_deck()` in `WebCloudBaker.gd`.
 - **Look (density, wisps, haze):** the Look settings on the renderer, then `cloud_density()` in the march.
+- **Dust wall shape:** `_shape_front()` in the baker and the Front settings in `WebCloudFrontData.gd`, then
+  bake. **Its colour and billows:** the settings on `WebCloudFront`, then `front_density()` in the march.
+- **Lights in fog:** `_set_light_uniforms()` in the renderer, then `light_transmit()` and the point light
+  loop in the march.
 - **Light, sunset, night:** `_apply_lighting()` in the renderer.
 - **Speed and quality:** `_apply_quality()` and `fltResolutionScale`; check with the demo's step heatmap.
 - **Halos or clouds over meshes:** the composite shader. **Shadows:** `web_cloud_shadow.gdshaderinc`.

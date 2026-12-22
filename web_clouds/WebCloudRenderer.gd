@@ -60,6 +60,17 @@ enum Quality { LOW, MEDIUM, HIGH }
 ## available on practically all desktop browsers). Off = 8-bit with scaled colour.
 @export var bolHdrStorage: bool = true
 
+@export_group("Storm front and lights")
+## Draw the repeating cloud tile. Off = only the dust front (a cloudless planet).
+@export var bolCloudLayer: bool = true
+## Most WebCloudLight lights drawn in the fog at once; the strongest near the
+## camera win. Each one costs time wherever its glow shows.
+@export_range(0, 6) var intMaxFogLights: int = 6
+## The same limit in a web export.
+@export_range(0, 6) var intMaxFogLightsWeb: int = 3
+## How strongly fog dims light glows. Lower = lights show from deeper inside.
+@export_range(0.05, 1.0, 0.01) var fltFogLightDimming: float = 0.35
+
 @export_group("Fade")
 ## Seconds to fade the clouds in once they are ready (0 = appear at once).
 @export_range(0.0, 30.0, 0.1) var fltFadeInSeconds: float = 2.5
@@ -155,6 +166,14 @@ var fltOpacity: float = 0.0
 var vc3WorldOffset: Vector3 = Vector3.ZERO
 var _fltDaylight: float = 1.0
 var _vc3SunDirCurrent: Vector3 = Vector3.UP
+## Size of the light arrays in the march shader.
+const intShaderLights := 6
+## Billows on the front are stretched along the axes below 1.
+const vc3FrontStretch := Vector3(1.0, 0.75, 1.0)
+var _nodLastFront: WebCloudFront
+var _vc3LastFrontPos: Vector3 = Vector3.ZERO
+## Last frame's fog lights by instance id: position, range, colour, core, shadows.
+var _dicLastLights: Dictionary = {}
 var _fltFadeTarget: float = 1.0
 var _fltFadeSeconds: float = 2.5
 var _bolFading: bool = false
@@ -394,6 +413,10 @@ func _process(fltDelta: float) -> void:
 	resMaterial.set_shader_parameter("bolUseSdf", bolUseSdf)
 	resMaterial.set_shader_parameter("bolDebugSteps", bolDebugSteps)
 	_apply_lighting(resMaterial)
+	var nodFront := get_front(trnCam.origin)
+	_set_front_uniforms(resMaterial, nodFront)
+	_set_front_look_uniforms(resMaterial, nodFront)
+	_set_light_uniforms(resMaterial, trnCam.origin)
 
 	nodViewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
@@ -401,7 +424,7 @@ func _process(fltDelta: float) -> void:
 	_resCompositeMaterial.set_shader_parameter("fltColorDecode", 1.0 if bolHdrStorage else 4.0)
 	_resCompositeMaterial.set_shader_parameter("fltCameraFar", nodActiveCamera.far)
 	_resCompositeMaterial.set_shader_parameter("bolSoftDepth", bolSoftDepth)
-	_set_shadow_uniforms()
+	_set_shadow_uniforms(nodFront)
 	_set_composite_view_uniforms(dicView)
 	_update_fade(fltDelta)
 	# Smoothstep easing: starts and ends gently.
@@ -435,6 +458,7 @@ func _set_composite_view_uniforms(_dicView: Dictionary) -> void:
 ## heights become local; X/Z offset is wrapped to one tile so float32 stays
 ## precise however far the world has been shifted.
 func _set_volume_uniforms(resMaterial: ShaderMaterial) -> void:
+	resMaterial.set_shader_parameter("bolCloudLayer", bolCloudLayer)
 	resMaterial.set_shader_parameter("fltTileSize", resCloudData.fltTileSize)
 	resMaterial.set_shader_parameter("fltCloudBottom", resCloudData.fltCloudBottom - vc3WorldOffset.y)
 	resMaterial.set_shader_parameter("fltCloudTop", resCloudData.fltCloudTop - vc3WorldOffset.y)
@@ -444,11 +468,12 @@ func _set_volume_uniforms(resMaterial: ShaderMaterial) -> void:
 	resMaterial.set_shader_parameter("fltSdfMargin", resCloudData.get_sdf_margin())
 
 
-func _set_shadow_uniforms() -> void:
+func _set_shadow_uniforms(nodFront: WebCloudFront) -> void:
 	_resCompositeMaterial.set_shader_parameter("bolCloudShadows", bolCloudShadows)
 	if not bolCloudShadows:
 		return
 	_set_volume_uniforms(_resCompositeMaterial)
+	_set_front_uniforms(_resCompositeMaterial, nodFront)
 	_resCompositeMaterial.set_shader_parameter("texShape", resCloudData.get_shape_texture())
 	_resCompositeMaterial.set_shader_parameter("vc3SunDir", _vc3SunDirCurrent)
 	# Shadows only matter while the sun is actually lighting the scene.
@@ -460,6 +485,121 @@ func _set_shadow_uniforms() -> void:
 ## Wraps each axis into 0..fltPeriod (noise and tile patterns repeat there).
 func _wrap_offset(vc3Offset: Vector3, fltPeriod: float) -> Vector3:
 	return Vector3(fposmod(vc3Offset.x, fltPeriod), fposmod(vc3Offset.y, fltPeriod), fposmod(vc3Offset.z, fltPeriod))
+
+
+# ---------------------------------------------------------------------------
+# Storm front and fog lights
+# ---------------------------------------------------------------------------
+
+## The front that is drawn: the nearest visible WebCloudFront, or null.
+func get_front(vc3Near: Vector3) -> WebCloudFront:
+	var nodBest: WebCloudFront = null
+	var fltBest := INF
+	for nodEach in get_tree().get_nodes_in_group(WebCloudFront.strGroup):
+		var nodFront := nodEach as WebCloudFront
+		if nodFront == null or not nodFront.bolReady or not nodFront.is_visible_in_tree() or nodFront.fltStrength <= 0.0:
+			continue
+		var fltDistance := nodFront.global_position.distance_squared_to(vc3Near)
+		if fltDistance < fltBest:
+			fltBest = fltDistance
+			nodBest = nodFront
+	return nodBest
+
+
+## Where the front is and which shape it has: used by the march and the shadows.
+func _set_front_uniforms(resMaterial: ShaderMaterial, nodFront: WebCloudFront) -> void:
+	resMaterial.set_shader_parameter("bolFront", nodFront != null)
+	if nodFront == null:
+		return
+	var resData := nodFront.resFrontData
+	resMaterial.set_shader_parameter("texFrontA", resData.get_shape_texture())
+	resMaterial.set_shader_parameter("texFrontB", (nodFront.resNextData if nodFront.resNextData != null else resData).get_shape_texture())
+	resMaterial.set_shader_parameter("fltFrontMorph", nodFront.fltMorph)
+	resMaterial.set_shader_parameter("matFrontInv", Projection(nodFront.get_front_transform().affine_inverse()))
+	resMaterial.set_shader_parameter("vc3FrontBoxMin", resData.get_box_min())
+	resMaterial.set_shader_parameter("vc3FrontBoxSize", resData.get_box_size())
+	resMaterial.set_shader_parameter("fltFrontSdfRange", resData.fltSdfRange)
+	resMaterial.set_shader_parameter("fltFrontStrength", nodFront.fltStrength)
+
+
+## Dust colour, billows and motion: only the march needs these.
+func _set_front_look_uniforms(resMaterial: ShaderMaterial, nodFront: WebCloudFront) -> void:
+	if nodFront != _nodLastFront:
+		_nodLastFront = nodFront
+		_vc3LastFrontPos = nodFront.global_position if nodFront != null else Vector3.ZERO
+		print("[WebClouds] Storm front: %s" % (str(nodFront.get_path()) if nodFront != null else "none"))
+	if nodFront == null:
+		return
+	resMaterial.set_shader_parameter("fltFrontSdfMargin", nodFront.resFrontData.get_sdf_margin())
+	resMaterial.set_shader_parameter("vc3FrontColor", Vector3(nodFront.colDust.r, nodFront.colDust.g, nodFront.colDust.b))
+	resMaterial.set_shader_parameter("fltFrontExtinction", nodFront.fltExtinction)
+	resMaterial.set_shader_parameter("fltFrontErosion", nodFront.fltErosion)
+	resMaterial.set_shader_parameter("fltFrontEdgeErosion", nodFront.fltEdgeErosion)
+	resMaterial.set_shader_parameter("fltFrontScaleLow", nodFront.fltDetailScaleLow)
+	resMaterial.set_shader_parameter("fltFrontScaleHigh", nodFront.fltDetailScaleHigh)
+	resMaterial.set_shader_parameter("vc3FrontStretch", vc3FrontStretch)
+	resMaterial.set_shader_parameter("vc3FrontRollLow", nodFront.get_roll_offset(nodFront.fltDetailScaleLow, vc3FrontStretch, 1.0))
+	resMaterial.set_shader_parameter("vc3FrontRollHigh", nodFront.get_roll_offset(nodFront.fltDetailScaleHigh, vc3FrontStretch, 1.6))
+	resMaterial.set_shader_parameter("vc3FrontMotion", nodFront.global_position - _vc3LastFrontPos)
+	_vc3LastFrontPos = nodFront.global_position
+
+
+## Sends the strongest WebCloudLight nodes near the camera to the march. A light
+## that jumps in brightness, or has just gone, is flagged for one frame so the
+## blending with last frame lets go of it there.
+func _set_light_uniforms(resMaterial: ShaderMaterial, vc3CamPos: Vector3) -> void:
+	var intLimit := mini(intMaxFogLightsWeb if OS.has_feature("web") else intMaxFogLights, intShaderLights)
+	var dicFoundArray: Array[Dictionary] = []
+	for nodEach in get_tree().get_nodes_in_group(WebCloudLight.strGroup):
+		var nodLight := nodEach as WebCloudLight
+		if nodLight == null:
+			continue
+		var vc3Color := nodLight.get_fog_color()
+		var fltPower := maxf(vc3Color.x, maxf(vc3Color.y, vc3Color.z))
+		var fltRange := nodLight.get_fog_range()
+		if fltPower <= 0.0001 or fltRange <= 0.0:
+			continue
+		var fltDistance := maxf(nodLight.global_position.distance_to(vc3CamPos) - fltRange, fltRange)
+		dicFoundArray.append({"intId": nodLight.get_instance_id(), "vc3Pos": nodLight.global_position, "fltRange": fltRange, "vc3Color": vc3Color, "fltPower": fltPower, "fltCore": maxf(nodLight.fltFogCoreSize, 1.0), "bolShadow": nodLight.bolFogShadows, "fltScore": fltPower * fltRange / fltDistance})
+	if dicFoundArray.size() > intLimit:
+		dicFoundArray.sort_custom(func(dicA: Dictionary, dicB: Dictionary) -> bool: return dicA["fltScore"] > dicB["fltScore"])
+		dicFoundArray.resize(intLimit)
+
+	var dicNow := {}
+	for dicLight in dicFoundArray:
+		dicNow[dicLight["intId"]] = dicLight
+		var fltBefore: float = _dicLastLights[dicLight["intId"]]["fltPower"] if _dicLastLights.has(dicLight["intId"]) else 0.0
+		var fltJump: float = absf(dicLight["fltPower"] - fltBefore) / maxf(dicLight["fltPower"], fltBefore)
+		dicLight["fltChange"] = smoothstep(0.08, 0.3, fltJump)
+	# Lights that went out since last frame: black for one frame, blending off.
+	for intId: int in _dicLastLights:
+		if not dicNow.has(intId) and dicFoundArray.size() < intShaderLights:
+			var dicGone: Dictionary = _dicLastLights[intId].duplicate()
+			dicGone["vc3Color"] = Vector3.ZERO
+			dicGone["bolShadow"] = false
+			dicGone["fltChange"] = 1.0
+			dicFoundArray.append(dicGone)
+	_dicLastLights = dicNow
+
+	resMaterial.set_shader_parameter("intLightCount", dicFoundArray.size())
+	if dicFoundArray.is_empty():
+		return
+	var vc4PosArray := PackedVector4Array()
+	var vc4ColorArray := PackedVector4Array()
+	var vc4FlagArray := PackedVector4Array()
+	for dicLight in dicFoundArray:
+		var vc3Pos: Vector3 = dicLight["vc3Pos"]
+		var vc3Color: Vector3 = dicLight["vc3Color"]
+		vc4PosArray.append(Vector4(vc3Pos.x, vc3Pos.y, vc3Pos.z, dicLight["fltRange"]))
+		vc4ColorArray.append(Vector4(vc3Color.x, vc3Color.y, vc3Color.z, dicLight["fltCore"]))
+		vc4FlagArray.append(Vector4(1.0 if dicLight["bolShadow"] else 0.0, dicLight["fltChange"], 0.0, 0.0))
+	vc4PosArray.resize(intShaderLights)
+	vc4ColorArray.resize(intShaderLights)
+	vc4FlagArray.resize(intShaderLights)
+	resMaterial.set_shader_parameter("vc4LightPosArray", vc4PosArray)
+	resMaterial.set_shader_parameter("vc4LightColorArray", vc4ColorArray)
+	resMaterial.set_shader_parameter("vc4LightFlagArray", vc4FlagArray)
+	resMaterial.set_shader_parameter("fltLightReach", fltFogLightDimming)
 
 
 # ---------------------------------------------------------------------------
@@ -475,6 +615,9 @@ func shift_origin(vc3Shift: Vector3) -> void:
 	# Last frame's matrices expect old coordinates: old = new + shift.
 	_matPrevViewProj = _matPrevViewProj * Projection(Transform3D(Basis.IDENTITY, vc3Shift))
 	_vc3PrevCamPos -= vc3Shift
+	_vc3LastFrontPos -= vc3Shift
+	for dicLight: Dictionary in _dicLastLights.values():
+		dicLight["vc3Pos"] -= vc3Shift
 	print("[WebClouds] Origin shifted by %s, total offset %s" % [vc3Shift, vc3WorldOffset])
 	origin_shifted.emit(vc3Shift)
 
@@ -557,12 +700,25 @@ func get_sun_light() -> DirectionalLight3D:
 # Gameplay queries (CPU, base shape; cheap enough to call every frame).
 # ---------------------------------------------------------------------------
 
-## Signed distance in metres to the nearest cloud (negative inside).
-## vc3WorldPos is a scene position; the floating-origin offset is added for you.
+## Signed distance in metres to the nearest cloud or storm front (negative
+## inside). vc3WorldPos is a scene position; the floating-origin offset is
+## added for you.
 func get_cloud_distance(vc3WorldPos: Vector3) -> float:
-	return resCloudData.get_signed_distance(vc3WorldPos + vc3WorldOffset) if resCloudData else 1.0e9
+	var fltDistance := 1.0e9
+	if resCloudData and bolCloudLayer:
+		fltDistance = resCloudData.get_signed_distance(vc3WorldPos + vc3WorldOffset)
+	var nodFront := get_front(vc3WorldPos)
+	if nodFront != null:
+		fltDistance = minf(fltDistance, nodFront.get_front_distance(vc3WorldPos))
+	return fltDistance
 
 
-## Base cloud density 0..1 at a world position.
+## Rough density 0..1 of cloud or dust at a scene position.
 func get_cloud_density(vc3WorldPos: Vector3) -> float:
-	return resCloudData.get_density(vc3WorldPos + vc3WorldOffset) if resCloudData else 0.0
+	var fltDensity := 0.0
+	if resCloudData and bolCloudLayer:
+		fltDensity = resCloudData.get_density(vc3WorldPos + vc3WorldOffset)
+	var nodFront := get_front(vc3WorldPos)
+	if nodFront != null:
+		fltDensity = maxf(fltDensity, nodFront.get_front_density(vc3WorldPos))
+	return fltDensity

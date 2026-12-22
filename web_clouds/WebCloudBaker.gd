@@ -51,6 +51,101 @@ func bake(resData: WebCloudData) -> void:
 	print("[WebClouds] Bake finished in %.1f s" % ((Time.get_ticks_msec() - intStartMsec) / 1000.0))
 
 
+## Fills a storm front's shape volume in place (no detail noise: the front
+## borrows the renderer's). Await it: `await resBaker.bake_front(resFront)`.
+func bake_front(resFront: WebCloudFrontData) -> void:
+	var intStartMsec := Time.get_ticks_msec()
+	_intLastYieldMsec = intStartMsec
+	var intCount := resFront.intSizeX * resFront.intSizeY * resFront.intSizeZ
+	print("[WebClouds] Front bake start: seed %d, volume %dx%dx%d (%d voxels)" % [resFront.intSeed, resFront.intSizeX, resFront.intSizeY, resFront.intSizeZ, intCount])
+	var fltFieldArray := PackedFloat32Array()
+	fltFieldArray.resize(intCount)
+	fltFieldArray.fill(0.0)
+	await _shape_front(resFront, fltFieldArray)
+	await _build_sdf(resFront, fltFieldArray)
+	resFront.resShapeTexture = null
+	_set_progress("Done", 1.0, true)
+	print("[WebClouds] Front bake finished in %.1f s" % ((Time.get_ticks_msec() - intStartMsec) / 1000.0))
+
+
+## Storm wall: a sloping body behind a curved leading edge, with stacked bulges
+## on the face. Works in box space (X and Z from 0, Y in the front's own height).
+func _shape_front(resFront: WebCloudFrontData, fltFieldArray: PackedFloat32Array) -> void:
+	_set_progress("Front: body", 0.0, true)
+	var resNoise := FastNoiseLite.new()
+	resNoise.seed = resFront.intSeed
+	resNoise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	resNoise.frequency = 1.0 / 2600.0
+	resNoise.fractal_octaves = 3
+	var vc3Voxel := resFront.get_voxel_size()
+	var fltHalfWidth := resFront.fltTileSize * 0.5
+	# Leading edge (box Z) and wall height for every X voxel. Both ends round
+	# off well inside the box, so its sides are always empty.
+	var fltEdgeArray := PackedFloat32Array()
+	var fltHeightArray := PackedFloat32Array()
+	for intX in resFront.intSizeX:
+		var fltX := (intX + 0.5) * vc3Voxel.x
+		var fltSide := absf(fltX - fltHalfWidth) / fltHalfWidth
+		var fltNoise := resNoise.get_noise_2d(fltX, 0.0)
+		# Bulges stand about 500 m proud of this line, which puts the visible
+		# face near the front's own z = 0.
+		fltEdgeArray.append(resFront.fltFrontMargin + 500.0 + resFront.fltCurve * fltSide * fltSide + fltNoise * 450.0)
+		var fltEnd := sqrt(maxf(1.0 - pow(minf(fltSide / 0.9, 1.0), 4.0), 0.0))
+		fltHeightArray.append(resFront.fltWallHeight * fltEnd * (0.88 + 0.35 * resNoise.get_noise_2d(fltX, 9000.0)))
+
+	for intZ in resFront.intSizeZ:
+		var fltZ := (intZ + 0.5) * vc3Voxel.z
+		# The trailing layer thins to nothing before the back of the box.
+		var fltRear := smoothstep(0.0, 1500.0, resFront.fltDepth - vc3Voxel.z * 2.0 - fltZ)
+		for intX in resFront.intSizeX:
+			var fltBehind := fltZ - fltEdgeArray[intX]
+			if fltBehind <= 0.0:
+				continue
+			var fltWall := fltHeightArray[intX]
+			var fltLayer := minf(resFront.fltLayerHeight * (1.0 + 0.6 * resNoise.get_noise_2d(intX * vc3Voxel.x, fltZ + 20000.0)), fltWall)
+			var fltTop := lerpf(fltWall * 0.92, fltLayer, smoothstep(300.0, 300.0 + resFront.fltSlopeLength, fltBehind)) * fltRear
+			for intY in resFront.intSizeY:
+				var fltY := resFront.fltCloudBottom + (intY + 0.5) * vc3Voxel.y
+				var fltInside := minf(fltTop - fltY, fltBehind)
+				if fltInside <= 0.0:
+					break
+				fltFieldArray[(intZ * resFront.intSizeY + intY) * resFront.intSizeX + intX] = minf(fltInside / 350.0, 1.0) * fltRear
+		if intZ % 4 == 0:
+			_set_progress("Front: body", float(intZ) / resFront.intSizeZ)
+			await _maybe_yield()
+
+	_set_progress("Front: bulges", 0.0, true)
+	var resRng := RandomNumberGenerator.new()
+	resRng.seed = resFront.intSeed
+	var fltSpacing := resFront.fltBulgeSize * 0.62
+	var intColumns := int(resFront.fltTileSize / fltSpacing)
+	var intBulges := 0
+	for intColumn in intColumns:
+		var fltX := (intColumn + resRng.randf()) * fltSpacing
+		var intX := clampi(int(fltX / vc3Voxel.x), 0, resFront.intSizeX - 1)
+		var fltWall := fltHeightArray[intX]
+		if fltWall < 150.0:
+			continue
+		# Each column leans out by its own amount: vertical ribs on the face.
+		var fltRib := resRng.randf_range(-0.35, 0.55) * resFront.fltBulgeSize
+		var fltY := 0.0
+		while fltY < fltWall:
+			var fltUp := fltY / fltWall
+			var fltR := resFront.fltBulgeSize * resRng.randf_range(0.6, 1.15) * lerpf(1.0, 0.8, fltUp)
+			fltR = minf(fltR, fltWall * 0.6)
+			# The face bellies out at mid height and falls back at the crest.
+			var fltBelly := sin(clampf(fltUp * 0.9 + 0.15, 0.0, 1.0) * PI) * 260.0 - fltUp * fltUp * 520.0
+			var fltZ := fltEdgeArray[intX] + fltR * 0.45 - fltRib - fltBelly + resRng.randf_range(-90.0, 90.0)
+			fltZ = maxf(fltZ, fltR + vc3Voxel.z * 1.5)
+			var fltBulgeX := clampf(fltX + resRng.randf_range(-0.25, 0.25) * fltR, fltR + vc3Voxel.x, resFront.fltTileSize - fltR - vc3Voxel.x)
+			_splat_sphere(resFront, fltFieldArray, Vector4(fltBulgeX, fltY + fltR * 0.35, fltZ, fltR), resFront.fltCloudBottom - 1000.0)
+			intBulges += 1
+			fltY += fltR * resRng.randf_range(0.55, 0.8)
+		_set_progress("Front: bulges", float(intColumn) / intColumns)
+		await _maybe_yield()
+	print("[WebClouds]   front: %d bulges in %d columns" % [intBulges, intColumns])
+
+
 # ---------------------------------------------------------------------------
 # Stage 1: cloud blobs
 # ---------------------------------------------------------------------------
