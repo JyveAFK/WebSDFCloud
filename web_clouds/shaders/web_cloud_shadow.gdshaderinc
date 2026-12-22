@@ -2,7 +2,10 @@
 // March from a mesh's world position toward the sun through the cloud slab,
 // summing base density from the shape volume (no detail noise: soft shadows).
 
+#include "res://web_clouds/shaders/web_cloud_front.gdshaderinc"
+
 uniform bool bolCloudShadows = false;
+uniform bool bolCloudLayer = true;      // the repeating cloud tile casts shadows
 uniform sampler3D texShape : filter_linear, repeat_enable;
 uniform float fltTileSize = 20000.0;
 uniform float fltCloudBottom = 600.0;   // local (scene) heights
@@ -23,9 +26,9 @@ float shadow_base_density(vec3 vc3P) {
 	return texture(texShape, vc3Uvw).g;
 }
 
-// 0 = full sun, 1 = fully shadowed by cloud (before fltShadowStrength).
-float cloud_shadow(vec3 vc3WorldPos) {
-	if (!bolCloudShadows || vc3SunDir.y < 0.02 || vc3WorldPos.y > fltCloudTop) {
+// Base density times metres along the sun ray, through the cloud tile.
+float layer_shadow_depth(vec3 vc3WorldPos) {
+	if (!bolCloudLayer || vc3WorldPos.y > fltCloudTop) {
 		return 0.0;
 	}
 	float fltT0 = max((fltCloudBottom - vc3WorldPos.y) / vc3SunDir.y, 0.0);
@@ -41,5 +44,35 @@ float cloud_shadow(vec3 vc3WorldPos) {
 		}
 		fltOptical += shadow_base_density(vc3WorldPos + vc3SunDir * (fltT0 + (float(intI) + 0.5) * fltStep)) * fltStep;
 	}
-	return 1.0 - exp(-fltOptical * fltShadowDensity);
+	return fltOptical;
+}
+
+// The same through the storm front.
+float front_shadow_depth(vec3 vc3WorldPos) {
+	if (!bolFront) {
+		return 0.0;
+	}
+	vec3 vc3Ro = (matFrontInv * vec4(vc3WorldPos, 1.0)).xyz;
+	vec3 vc3Rd = (matFrontInv * vec4(vc3SunDir, 0.0)).xyz;
+	vec2 vc2Range = front_range(vc3Ro, vc3Rd, fltShadowMaxRay);
+	if (vc2Range.y <= vc2Range.x) {
+		return 0.0;
+	}
+	float fltStep = (vc2Range.y - vc2Range.x) / float(intShadowSteps);
+	float fltOptical = 0.0;
+	for (int intI = 0; intI < 16; intI++) {
+		if (intI >= intShadowSteps) {
+			break;
+		}
+		fltOptical += sample_front(vc3Ro + vc3Rd * (vc2Range.x + (float(intI) + 0.5) * fltStep)).y * fltStep;
+	}
+	return fltOptical;
+}
+
+// 0 = full sun, 1 = fully shadowed by cloud (before fltShadowStrength).
+float cloud_shadow(vec3 vc3WorldPos) {
+	if (!bolCloudShadows || vc3SunDir.y < 0.02) {
+		return 0.0;
+	}
+	return 1.0 - exp(-(layer_shadow_depth(vc3WorldPos) + front_shadow_depth(vc3WorldPos)) * fltShadowDensity);
 }

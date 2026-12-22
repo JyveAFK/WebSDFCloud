@@ -6,7 +6,11 @@
 //   right half = rough cloud depth: entry distance (RG) and the distance where
 //                the cloud becomes 50% opaque (BA), each packed into 16 bits
 //
-// Empty space is skipped by sphere tracing the baked signed distance field.
+// Empty space is skipped by sphere tracing the baked signed distance fields.
+//
+// Two volumes share this one march, so they hide and shade each other properly:
+// the repeating cloud tile ("layer") and an optional moving dust front. Point
+// lights (WebCloudLight) glow inside both.
 shader_type canvas_item;
 render_mode blend_disabled, unshaded;
 
@@ -15,7 +19,31 @@ uniform sampler3D texDetailLow : filter_linear, repeat_enable;    // billows
 uniform sampler3D texDetailHigh : filter_linear, repeat_enable;   // wisps
 uniform sampler2D texHistory : filter_linear, repeat_disable;     // previous frame (same layout)
 
+#include "res://web_clouds/shaders/web_cloud_front.gdshaderinc"
+
+// Dust front look (its volume is in the include)
+uniform float fltFrontSdfMargin = 200.0;
+uniform vec3 vc3FrontColor = vec3(0.86, 0.6, 0.44);
+uniform float fltFrontExtinction = 0.03;
+uniform float fltFrontErosion = 0.62;
+uniform float fltFrontEdgeErosion = 0.35;
+uniform float fltFrontScaleLow = 0.0013;
+uniform float fltFrontScaleHigh = 0.0052;
+uniform vec3 vc3FrontStretch = vec3(1.0, 0.75, 1.0);  // < 1 stretches billows along that axis
+uniform vec3 vc3FrontRollLow = vec3(0.0);             // rolling offset, in noise repeats
+uniform vec3 vc3FrontRollHigh = vec3(0.0);
+uniform vec3 vc3FrontMotion = vec3(0.0);              // metres the front moved since last frame
+
+// Point lights in the fog
+const int intMaxLights = 6;
+uniform int intLightCount = 0;
+uniform vec4 vc4LightPosArray[intMaxLights];    // xyz = scene position, w = range
+uniform vec4 vc4LightColorArray[intMaxLights];  // rgb = colour * brightness, w = core size
+uniform vec4 vc4LightFlagArray[intMaxLights];   // x = fog shadows, y = 0..1 sudden change this frame
+uniform float fltLightReach = 0.35;             // view and light dimming by fog, softened for many bounces
+
 // Volume
+uniform bool bolCloudLayer = true;
 uniform float fltTileSize = 20000.0;
 // Slab heights in LOCAL (scene) coordinates: the script subtracts the floating-origin offset.
 uniform float fltCloudBottom = 600.0;
@@ -110,6 +138,37 @@ float henyey_greenstein(float fltCos, float fltG) {
 	return (1.0 - fltG2) / (12.5663706 * pow(max(1.0 + fltG2 - 2.0 * fltG * fltCos, 1e-4), 1.5));
 }
 
+// Dust density in front space: billows that roll, plus wisps close up.
+float front_density(vec3 vc3Local, float fltBase, float fltDist, bool bolWisps) {
+	if (fltBase <= 0.0) {
+		return 0.0;
+	}
+	float fltLow = texture(texDetailLow, vc3Local * vc3FrontStretch * fltFrontScaleLow + vc3FrontRollLow).r;
+	float fltD = remap01(fltBase, (1.0 - fltLow) * fltFrontErosion, 1.0);
+	if (bolWisps && fltD > 0.0 && fltDist < fltDetailFadeStart * 2.0) {
+		float fltHigh = texture(texDetailHigh, vc3Local * vc3FrontStretch * fltFrontScaleHigh + vc3FrontRollHigh).r;
+		float fltWispAmount = fltFrontEdgeErosion * (1.0 - smoothstep(fltDetailFadeStart, fltDetailFadeStart * 2.0, fltDist));
+		fltD = remap01(fltD, (1.0 - fltHigh) * fltWispAmount * (1.0 - fltD), 1.0);
+	}
+	return fltD;
+}
+
+// Extinction per metre at a point, both volumes, no wisps (for light rays).
+float light_extinction(vec3 vc3Q) {
+	float fltSigma = 0.0;
+	if (bolCloudLayer && vc3Q.y < fltCloudTop && vc3Q.y > fltCloudBottom) {
+		vec2 vc2S = sample_shape(vc3Q);
+		fltSigma += cloud_density(vc3Q, vc2S.y, 1e9, false) * fltExtinction;
+	}
+	if (bolFront) {
+		vec3 vc3Local = (matFrontInv * vec4(vc3Q, 1.0)).xyz;
+		if (inside_front(vc3Local)) {
+			fltSigma += front_density(vc3Local, sample_front(vc3Local).y, 1e9, false) * fltFrontExtinction;
+		}
+	}
+	return fltSigma;
+}
+
 // Optical depth toward the sun, base shape only (cheap). Exponential steps.
 float sun_optical_depth(vec3 vc3P) {
 	float fltOptical = 0.0;
@@ -121,19 +180,26 @@ float sun_optical_depth(vec3 vc3P) {
 		}
 		fltT += fltStep;
 		vec3 vc3Q = vc3P + vc3SunDir * (fltT - fltStep * 0.5);
-		if (vc3Q.y > fltCloudTop) {
+		if (!bolFront && vc3Q.y > fltCloudTop) {
 			break;
 		}
-		vec2 vc2S = sample_shape(vc3Q);
-		if (vc2S.x > fltStep * 2.0) {
-			// The SDF says the rest of this direction is clear for a while.
-			fltStep *= 2.0;
-			continue;
-		}
-		fltOptical += cloud_density(vc3Q, vc2S.y, 1e9, false) * fltStep;
+		fltOptical += light_extinction(vc3Q) * fltStep;
 		fltStep *= 2.0;
 	}
-	return fltOptical * fltExtinction;
+	return fltOptical;
+}
+
+// How much of a point light gets through the fog to vc3P, 0..1.
+float light_transmit(vec3 vc3P, vec3 vc3ToLight) {
+	float fltDist = length(vc3ToLight);
+	float fltOptical = 0.0;
+	for (int intI = 0; intI < 4; intI++) {
+		fltOptical += light_extinction(vc3P + vc3ToLight * ((float(intI) + 0.5) * 0.25));
+	}
+	fltOptical *= fltDist * 0.25;
+	// Direct light (crisp dark fronts and rims), then two slower-fading parts
+	// for light that has bounced a few times and many times (the wide glow).
+	return 0.3 * exp(-fltOptical) + 0.35 * exp(-fltOptical * fltLightReach * 0.5) + 0.35 * exp(-fltOptical * fltLightReach * 0.1);
 }
 
 vec2 slab_range(vec3 vc3Ro, vec3 vc3Rd) {
@@ -184,7 +250,24 @@ void fragment() {
 	vec3 vc3Rd = normalize(matCamBasis * (vc4View.xyz / vc4View.w));
 	vec3 vc3Ro = vc3CamPos;
 
-	vec2 vc2Range = slab_range(vc3Ro, vc3Rd);
+	// Stretch of the ray inside each volume, and inside either.
+	const vec2 vc2NoHit = vec2(1e9, -1.0);
+	vec2 vc2Layer = bolCloudLayer ? slab_range(vc3Ro, vc3Rd) : vc2NoHit;
+	if (vc2Layer.x >= vc2Layer.y) {
+		vc2Layer = vc2NoHit;
+	}
+	vec2 vc2Front = vc2NoHit;
+	vec3 vc3FrontRo = vec3(0.0);
+	vec3 vc3FrontRd = vec3(0.0);
+	if (bolFront) {
+		vc3FrontRo = (matFrontInv * vec4(vc3Ro, 1.0)).xyz;
+		vc3FrontRd = (matFrontInv * vec4(vc3Rd, 0.0)).xyz;
+		vc2Front = front_range(vc3FrontRo, vc3FrontRd, fltMaxDistance);
+		if (vc2Front.x >= vc2Front.y) {
+			vc2Front = vc2NoHit;
+		}
+	}
+	vec2 vc2Range = vec2(min(vc2Layer.x, vc2Front.x), max(vc2Layer.y, vc2Front.y));
 	float fltCosSun = dot(vc3Rd, vc3SunDir);
 	float fltPhase = mix(henyey_greenstein(fltCosSun, 0.75), henyey_greenstein(fltCosSun, -0.2), 0.35);
 	float fltPhaseSoft = henyey_greenstein(fltCosSun, 0.3);
@@ -196,50 +279,141 @@ void fragment() {
 	float fltEntry = fltNoCloud;
 	float fltHalfOpaque = fltNoCloud;
 	int intStepsTaken = 0;
+	float fltViewOptical = 0.0;
+	bool bolDustHalf = false;  // the half-opaque point is mostly dust, so it moves
+
+	// Lights this ray passes: closest approach along the ray and distance there.
+	float fltLightNearArray[intMaxLights];
+	float fltLightMissArray[intMaxLights];
+	float fltLightEnd = -1.0;
+	float fltLightChange = 0.0;
+	if (!bolDepthHalf) {
+		for (int intL = 0; intL < intLightCount; intL++) {
+			vec3 vc3To = vc4LightPosArray[intL].xyz - vc3Ro;
+			float fltNearT = dot(vc3To, vc3Rd);
+			float fltMissSq = max(dot(vc3To, vc3To) - fltNearT * fltNearT, 0.0);
+			float fltChordSq = vc4LightPosArray[intL].w * vc4LightPosArray[intL].w - fltMissSq;
+			fltLightNearArray[intL] = fltNearT;
+			fltLightMissArray[intL] = -1.0;
+			if (fltChordSq > 0.0 && fltNearT + sqrt(fltChordSq) > 0.0) {
+				fltLightMissArray[intL] = fltMissSq;
+				fltLightEnd = max(fltLightEnd, fltNearT + sqrt(fltChordSq));
+				// Fade by how near the ray passes, so there is no visible circle.
+				fltLightChange = max(fltLightChange, vc4LightFlagArray[intL].y * smoothstep(0.0, 0.3, fltChordSq / (vc4LightPosArray[intL].w * vc4LightPosArray[intL].w)));
+			}
+		}
+	}
 
 	if (vc2Range.x < vc2Range.y) {
 		for (int intI = 0; intI < 256; intI++) {
-			if (intI >= intMaxSteps || fltT >= vc2Range.y || fltTransmit < 0.02) {
+			if (intI >= intMaxSteps || fltT >= vc2Range.y) {
+				break;
+			}
+			// Opaque: stop, unless a light further in could still glow through.
+			if (fltTransmit < 0.02 && (fltT > fltLightEnd || fltViewOptical * fltLightReach > 3.0)) {
 				break;
 			}
 			intStepsTaken = intI + 1;
 			vec3 vc3P = vc3Ro + vc3Rd * fltT;
-			vec2 vc2S = sample_shape(vc3P);
 			float fltStep = fltStepBase * (1.0 + fltT * fltStepGrowth);
-			if (bolUseSdf && vc2S.x > fltSdfMargin) {
+			// Each volume says how far this ray can safely jump; take the least.
+			float fltSkip = 1e9;
+			vec2 vc2S = vec2(1e9, 0.0);
+			if (fltT < vc2Layer.x) {
+				fltSkip = vc2Layer.x - fltT + fltJitter * fltStep;
+			} else if (fltT < vc2Layer.y) {
+				vc2S = sample_shape(vc3P);
+				fltSkip = vc2S.x - fltSdfMargin;
+			}
+			vec3 vc3Local = vec3(0.0);
+			vec3 vc3F = vec3(1e9, 0.0, 1e9);
+			if (bolFront) {
+				if (fltT < vc2Front.x) {
+					fltSkip = min(fltSkip, vc2Front.x - fltT + fltJitter * fltStep);
+				} else if (fltT < vc2Front.y) {
+					vc3Local = vc3FrontRo + vc3FrontRd * fltT;
+					vc3F = sample_front(vc3Local);
+					float fltDustSkip = vc3F.x - fltFrontSdfMargin;
+					if (fltDustSkip > 0.0) {
+						// Jumps end on the same distance contour for every ray, which
+						// shows as ribs on a sheer wall: keep the jitter in the jump.
+						fltDustSkip *= mix(0.7, 1.0, fltJitter);
+						fltStep *= mix(0.6, 1.0, fltJitter);
+					}
+					fltSkip = min(fltSkip, fltDustSkip);
+				}
+			}
+			if (bolUseSdf && fltSkip > 0.0) {
 				// Sphere trace through clear air.
-				fltT += max(vc2S.x - fltSdfMargin, fltStep);
+				fltT += max(fltSkip, fltStep);
 				continue;
 			}
-			float fltDens = cloud_density(vc3P, vc2S.y, fltT, !bolDepthHalf);
-			if (fltDens > 0.001) {
+			float fltLayerSigma = cloud_density(vc3P, vc2S.y, fltT, !bolDepthHalf) * fltExtinction;
+			float fltDustSigma = bolFront ? front_density(vc3Local, vc3F.y, fltT, !bolDepthHalf) * fltFrontExtinction : 0.0;
+			float fltSigma = fltLayerSigma + fltDustSigma;
+			if (fltSigma > 0.00003) {
 				if (fltEntry < 0.0) {
 					// The cloud began somewhere in the step before this sample: take
 					// its start so the entry depth does not dance with the jitter.
 					fltEntry = max(fltT - fltStep, vc2Range.x);
 				}
-				float fltSigma = fltDens * fltExtinction;
 				float fltStepTransmit = exp(-fltSigma * fltStep);
 				if (!bolDepthHalf) {
 					float fltOptical = sun_optical_depth(vc3P);
-					// Multiple-scattering approximation (3 octaves) keeps shadowed sides bright.
-					float fltSun = exp(-fltOptical) * fltPhase + 0.5 * exp(-fltOptical * 0.25) * fltPhaseSoft + 0.25 * exp(-fltOptical * 0.0625) * 0.08;
+					// Multiple-scattering approximation (3 octaves) keeps shadowed sides
+					// bright. Dust tints the light again at every bounce; cloud is white.
+					float fltDustShare = fltDustSigma / fltSigma;
+					vec3 vc3Albedo = mix(vec3(1.0), vc3FrontColor, fltDustShare);
+					vec3 vc3Sun = vc3Albedo * (exp(-fltOptical) * fltPhase + vc3Albedo * (0.5 * exp(-fltOptical * 0.25) * fltPhaseSoft + vc3Albedo * (0.25 * exp(-fltOptical * 0.0625) * 0.08)));
 					// Powder: darkens the sun-facing rim slightly, deepens folds.
 					float fltPowder = 1.0 - exp(-fltSigma * 400.0);
-					fltSun *= mix(1.0, fltPowder, 0.5) * (1.0 + fltSilverIntensity * pow(max(fltCosSun, 0.0), 8.0));
+					vc3Sun *= mix(1.0, fltPowder, 0.5) * (1.0 + fltSilverIntensity * pow(max(fltCosSun, 0.0), 8.0));
 					// Ambient: sky from above; the SDF gives a cheap "how deep inside" occlusion.
-					float fltHeight = clamp((vc3P.y - fltCloudBottom) / (fltCloudTop - fltCloudBottom), 0.0, 1.0);
-					float fltAmbientOcclusion = exp(min(vc2S.x, 0.0) / 900.0);
-					vec3 vc3Ambient = mix(vc3AmbientBottom, vc3AmbientTop, sqrt(fltHeight)) * mix(0.35, 1.0, fltAmbientOcclusion);
-					vec3 vc3Scatter = vc3SunColor * fltSun + vc3Ambient;
+					float fltLayerHeight = clamp((vc3P.y - fltCloudBottom) / (fltCloudTop - fltCloudBottom), 0.0, 1.0);
+					float fltDustHeight = clamp((vc3Local.y - vc3FrontBoxMin.y) / vc3FrontBoxSize.y, 0.0, 1.0);
+					float fltHeight = mix(fltLayerHeight, fltDustHeight, fltDustShare);
+					float fltAmbientOcclusion = exp(min(min(vc2S.x, vc3F.z), 0.0) / mix(900.0, 350.0, fltDustShare));
+					vec3 vc3Ambient = vc3Albedo * mix(vc3AmbientBottom, vc3AmbientTop, sqrt(fltHeight)) * mix(0.35, 1.0, fltAmbientOcclusion);
+					vec3 vc3Scatter = vc3SunColor * vc3Sun + vc3Ambient;
 					// Energy-conserving integration over the step.
 					vc3Light += fltTransmit * vc3Scatter * (1.0 - fltStepTransmit);
+
+					// Point lights. The falloff is integrated exactly along the
+					// step, so a light between two samples neither sparkles nor vanishes.
+					for (int intL = 0; intL < intLightCount; intL++) {
+						if (fltLightMissArray[intL] < 0.0) {
+							continue;
+						}
+						float fltRange = vc4LightPosArray[intL].w;
+						vec3 vc3ToLight = vc4LightPosArray[intL].xyz - vc3P;
+						float fltFromNear = fltT - fltLightNearArray[intL];
+						// Nearest point of this step to the light decides the range cut-off.
+						float fltStepNear = max(abs(fltFromNear) - fltStep * 0.5, 0.0);
+						float fltWindow = 1.0 - (fltLightMissArray[intL] + fltStepNear * fltStepNear) / (fltRange * fltRange);
+						if (fltWindow <= 0.0) {
+							continue;
+						}
+						float fltCore = sqrt(fltLightMissArray[intL] + vc4LightColorArray[intL].w * vc4LightColorArray[intL].w);
+						float fltFrom = (fltFromNear - fltStep * 0.5) / fltCore;
+						float fltTo = (fltFromNear + fltStep * 0.5) / fltCore;
+						// Direct light falls off as 1/d^2, light soaking through fog as
+						// 1/d. Either way brightness 1 gives 1 at a tenth of the range.
+						float fltTenth = fltRange * 0.1;
+						float fltFalloff = (0.25 * (atan(fltTo) - atan(fltFrom)) * fltTenth / fltCore + 0.75 * (asinh(fltTo) - asinh(fltFrom))) * fltTenth / fltStep;
+						fltFalloff *= fltWindow * fltWindow;
+						float fltSeen = vc4LightFlagArray[intL].x > 0.5 ? light_transmit(vc3P, vc3ToLight) : 1.0;
+						float fltLightCos = dot(vc3Rd, vc3ToLight) / max(length(vc3ToLight), 1.0);
+						float fltLightPhase = mix(1.0, 12.5663706 * henyey_greenstein(fltLightCos, 0.45), 0.5);
+						vc3Light += vc4LightColorArray[intL].rgb * vc3Albedo * (exp(-fltViewOptical * fltLightReach) * (1.0 - fltStepTransmit) * fltFalloff * fltSeen * fltLightPhase);
+					}
 				}
+				fltViewOptical += fltSigma * fltStep;
 				float fltPrevTransmit = fltTransmit;
 				fltTransmit *= fltStepTransmit;
 				if (fltHalfOpaque < 0.0 && fltTransmit < 0.5) {
 					// Exact point inside this step where transmittance crossed 0.5.
 					fltHalfOpaque = fltT - fltStep * 0.5 + min(log(fltPrevTransmit / 0.5) / max(fltSigma, 1e-6), fltStep);
+					bolDustHalf = fltDustSigma > fltLayerSigma;
 				}
 			}
 			fltT += fltStep;
@@ -267,6 +441,9 @@ void fragment() {
 		// Reproject: where was this cloud point on screen last frame?
 		float fltReproDist = fltHalfOpaque >= 0.0 ? fltHalfOpaque : (fltEntry >= 0.0 ? fltEntry : fltMaxDistance * 2.0);
 		vec3 vc3World = vc3Ro + vc3Rd * fltReproDist;
+		if (bolDustHalf) {
+			vc3World -= vc3FrontMotion;
+		}
 		vec4 vc4Clip = matPrevViewProj * vec4(vc3World, 1.0);
 		if (vc4Clip.w > 0.0) {
 			vec2 vc2PrevNdc = vc4Clip.xy / vc4Clip.w;
@@ -284,6 +461,8 @@ void fragment() {
 				if ((fltPrevEntry < 0.0) != (fltEntry < 0.0)) {
 					fltBlend *= 0.5;
 				}
+				// A light that just flashed (or went out) must not smear over frames.
+				fltBlend *= 1.0 - fltLightChange;
 				vc4Current = mix(vc4Current, vc4History, fltBlend);
 			}
 		}
