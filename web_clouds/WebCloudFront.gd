@@ -77,6 +77,8 @@ var resNextData: WebCloudFrontData
 var fltMorph: float = 0.0
 
 var _bolBaking: bool = false
+var _objBakeThread: Thread
+var _resThreadBaker: WebCloudBaker
 var _bolInside: bool = false
 var _fltMorphRate: float = 0.0
 var _fltMorphTimer: float = 0.0
@@ -100,12 +102,40 @@ func _exit_tree() -> void:
 	_restore_environment()
 
 
+func _notification(intWhat: int) -> void:
+	# A thread must be joined before this node goes; cancelling keeps that short.
+	if intWhat == NOTIFICATION_PREDELETE and _objBakeThread != null:
+		_resThreadBaker.bolCancel = true
+		_objBakeThread.wait_to_finish()
+
+
+## Bakes on a background thread, so frames stay smooth. Web exports without
+## thread support bake on the main thread instead, a few milliseconds a frame.
 func _bake(resData: WebCloudFrontData) -> void:
 	_bolBaking = true
-	var resBaker := WebCloudBaker.new(get_tree(), 8)
-	resBaker.progress_changed.connect(func(strStage: String, fltProgress: float) -> void: bake_progress.emit(strStage, fltProgress))
-	await resBaker.bake_front(resData)
+	if OS.has_feature("threads"):
+		_resThreadBaker = WebCloudBaker.new(null, 0)
+		# Deferred: the signal is emitted on the thread, but must arrive on the main one.
+		_resThreadBaker.progress_changed.connect(_on_bake_progress, CONNECT_DEFERRED)
+		_objBakeThread = Thread.new()
+		_objBakeThread.start(_resThreadBaker.bake_front.bind(resData), Thread.PRIORITY_LOW)
+		while _objBakeThread.is_alive():
+			await Engine.get_main_loop().process_frame
+		_objBakeThread.wait_to_finish()
+		_objBakeThread = null
+		_resThreadBaker = null
+	else:
+		var resBaker := WebCloudBaker.new(get_tree(), 5)
+		resBaker.progress_changed.connect(_on_bake_progress)
+		await resBaker.bake_front(resData)
+	# Send the shape to the GPU now, on a frame of its own, not as the morph starts.
+	resData.get_shape_texture()
+	await Engine.get_main_loop().process_frame
 	_bolBaking = false
+
+
+func _on_bake_progress(strStage: String, fltProgress: float) -> void:
+	bake_progress.emit(strStage, fltProgress)
 
 
 func _process(fltDelta: float) -> void:
@@ -137,7 +167,13 @@ func morph_to(resData: WebCloudFrontData, fltSeconds: float = fltMorphSeconds) -
 	return true
 
 
-## Bake a new shape from a seed, spread over frames, then morph into it.
+## How much of the next shape shows, 0..1: fltMorph eased, so a morph starts and
+## stops gently.
+func get_morph_blend() -> float:
+	return smoothstep(0.0, 1.0, fltMorph)
+
+
+## Bake a new shape from a seed in the background, then morph into it.
 func bake_and_morph(intNewSeed: int, fltSeconds: float = fltMorphSeconds) -> void:
 	if not bolReady or _bolBaking:
 		return
@@ -187,7 +223,7 @@ func get_front_distance(vc3ScenePos: Vector3) -> float:
 	var fltDistance := resFrontData.get_signed_distance(vc3Local)
 	if resNextData != null:
 		# Mid-morph there is no exact surface; slide from one to the other.
-		fltDistance = lerpf(fltDistance, resNextData.get_signed_distance(vc3Local), fltMorph)
+		fltDistance = lerpf(fltDistance, resNextData.get_signed_distance(vc3Local), get_morph_blend())
 	return fltDistance
 
 
@@ -198,7 +234,7 @@ func get_front_density(vc3ScenePos: Vector3) -> float:
 	var vc3Local := get_front_transform().affine_inverse() * vc3ScenePos
 	var fltDensity := resFrontData.get_density(vc3Local)
 	if resNextData != null:
-		fltDensity = lerpf(fltDensity, resNextData.get_density(vc3Local), fltMorph)
+		fltDensity = lerpf(fltDensity, resNextData.get_density(vc3Local), get_morph_blend())
 	return fltDensity * fltStrength
 
 

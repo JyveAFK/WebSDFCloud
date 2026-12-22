@@ -86,7 +86,7 @@ Turn on `bolCloudShadows` and meshes darken where clouds sit between them and th
 * **Moving needs no re-bake.** The same baked shape is sampled through the node's transform. Cloud shadows, the floating origin and the gameplay queries follow it.
 * **It boils.** Billows climb the face and roll back over the top at `fltRollSpeed`.
 * **Look:** `colDust`, `fltExtinction` and the erosion settings. `fltStrength` thins the whole wall out, to 0 = gone.
-* **Changing shape:** `morph_to(resData, seconds)` blends to another baked shape, `bake_and_morph(seed, seconds)` bakes one in the background first, and `resMorphDataArray` with `fltMorphInterval` cycles by itself. Shapes must have the same box size.
+* **Changing shape:** `morph_to(resData, seconds)` blends to another baked shape, `bake_and_morph(seed, seconds)` bakes one in the background first (on its own thread; web exports without threads spread it over frames), and `resMorphDataArray` with `fltMorphInterval` cycles by itself. Shapes must have the same box size.
 * **Camera inside:** `fltEngulfed` (0..1) and `engulfed_changed` tell you when the dust arrives. Set `nodWorldEnvironment` and its fog, ambient light and sky brown out too, then return to their own values.
 * **New shapes:** `godot --headless --path . --script res://tools/bake_clouds.gd -- front <seed> <file name>`. Height, slope, curve and bulge size are settings on `WebCloudFrontData`.
 

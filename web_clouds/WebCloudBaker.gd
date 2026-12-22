@@ -12,10 +12,15 @@ extends RefCounted
 signal progress_changed(strStage: String, fltProgress: float)
 
 const fltBig := 1.0e20
+## Loops over every voxel offer to yield each time index & this is 0.
+const intYieldMask := 4095
 
 var nodTree: SceneTree
 ## Milliseconds of work per frame before yielding (0 = never yield).
 var intFrameBudgetMsec: int = 12
+## Set to true to give up early; the data is then incomplete. For quitting
+## while a bake runs on a thread.
+var bolCancel: bool = false
 var strStage: String = ""
 var fltProgress: float = 0.0
 
@@ -313,6 +318,8 @@ func _build_sdf(resData: WebCloudData, fltFieldArray: PackedFloat32Array) -> voi
 	fltDensityArray.resize(intCount)
 	for intIndex in intCount:
 		fltDensityArray[intIndex] = clampf(fltFieldArray[intIndex] * 1.6, 0.0, 1.0)
+		if intIndex & intYieldMask == 0:
+			await _maybe_yield()
 
 	# Conservative field: any density counts as cloud. Safe for sphere tracing
 	# because the shader's noise only erodes the base shape, never grows it.
@@ -330,6 +337,9 @@ func _build_sdf(resData: WebCloudData, fltFieldArray: PackedFloat32Array) -> voi
 		intByteArray[intIndex * 2] = _encode_distance(fltSkipArray[intIndex], resData.fltSdfRange)
 		intByteArray[intIndex * 2 + 1] = clampi(roundi(fltDensityArray[intIndex] * 255.0), 0, 255)
 		intVisualByteArray[intIndex] = _encode_distance(fltVisualArray[intIndex], resData.fltSdfRange)
+		if intIndex & intYieldMask == 0:
+			_set_progress("Packing shape volume", float(intIndex) / intCount)
+			await _maybe_yield()
 	resData.intShapeByteArray = intByteArray
 	resData.intVisualSdfByteArray = intVisualByteArray
 
@@ -355,6 +365,8 @@ func _signed_distance(resData: WebCloudData, fltDensityArray: PackedFloat32Array
 		fltInsideArray[intIndex] = fltBig if bolCloud else 0.0
 		if bolCloud:
 			intCloudVoxels += 1
+		if intIndex & intYieldMask == 0:
+			await _maybe_yield()
 	print("[WebClouds]   %s: %d cloud voxels of %d (%.1f%%)" % [strName, intCloudVoxels, intCount, 100.0 * intCloudVoxels / intCount])
 
 	# Wrap padding only needs to reach as far as the stored distance range.
@@ -373,6 +385,8 @@ func _signed_distance(resData: WebCloudData, fltDensityArray: PackedFloat32Array
 	fltSignedArray.resize(intCount)
 	for intIndex in intCount:
 		fltSignedArray[intIndex] = sqrt(fltOutsideArray[intIndex]) - sqrt(fltInsideArray[intIndex])
+		if intIndex & intYieldMask == 0:
+			await _maybe_yield()
 	return fltSignedArray
 
 
@@ -421,6 +435,8 @@ func _edt_pass(resData: WebCloudData, fltDistArray: PackedFloat32Array, intAxis:
 		for intJ in intN:
 			fltDistArray[intBase + intJ * intStride] = fltOutArray[intJ + intOffset]
 		if intLine % 64 == 0:
+			if bolCancel:
+				return
 			_set_progress(strStageName, float(intLine) / intLineCount)
 			await _maybe_yield()
 

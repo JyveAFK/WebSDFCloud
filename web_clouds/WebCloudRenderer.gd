@@ -536,7 +536,7 @@ func _set_front_uniforms(resMaterial: ShaderMaterial, nodFront: WebCloudFront) -
 	var resData := nodFront.resFrontData
 	resMaterial.set_shader_parameter("texFrontA", resData.get_shape_texture())
 	resMaterial.set_shader_parameter("texFrontB", (nodFront.resNextData if nodFront.resNextData != null else resData).get_shape_texture())
-	resMaterial.set_shader_parameter("fltFrontMorph", nodFront.fltMorph)
+	resMaterial.set_shader_parameter("fltFrontMorph", nodFront.get_morph_blend())
 	resMaterial.set_shader_parameter("matFrontInv", Projection(nodFront.get_front_transform().affine_inverse()))
 	resMaterial.set_shader_parameter("vc3FrontBoxMin", resData.get_box_min())
 	resMaterial.set_shader_parameter("vc3FrontBoxSize", resData.get_box_size())
