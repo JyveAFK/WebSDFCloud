@@ -11,8 +11,8 @@ Where things are. What it does, its settings, demo keys and known limits: [READM
   composite shader.
 - `WebCloudFront` (a moving dust wall) and `WebCloudLight` (lights that glow in fog) are optional scene
   nodes. They join a group; the renderer finds them there every frame and passes them to the shaders.
-- The march shader draws cloud colour in the left half of its image and rough cloud depth in the right
-  half. The composite shader reads both, compares them with the scene's depth, and adds cloud shadows.
+- The march shader draws cloud colour in the left of its image and rough cloud depth, at half size, at
+  the top right. The composite shader reads both, compares them with the scene's depth, and adds cloud shadows.
 - Every frame the renderer reads the camera and sun and sends all shader values from `_process()`.
 
 ## `web_clouds/` (the part to reuse)
@@ -32,7 +32,7 @@ Where things are. What it does, its settings, demo keys and known limits: [READM
 | `baked/web_cloud_front.res`, `baked/web_cloud_front_b.res` | Two dust wall shapes. Generated. | |
 | `baked/web_cloud_data.res` | The shipped bake. Generated: remake it, don't edit it. | |
 
-Keep in step: the light array size (`intShaderLights` in the renderer, `intMaxLights` in the march); the
+Keep in step: that image layout (`vc2iColorSize` in the renderer, march and composite); the light array size (`intShaderLights` in the renderer, `intMaxLights` in the march); the
 depth packing (`encode_depth()` in the march, `decode_depth()` in the composite, and
 `fltDepthEncodeMax` in both), and the `R` = distance, `G` = density layout shared by the data, the
 baker and both shaders.

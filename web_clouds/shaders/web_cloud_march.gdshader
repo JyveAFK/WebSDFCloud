@@ -1,10 +1,11 @@
 // WebClouds raymarch pass (canvas_item, WebGL 2 safe: no compute, no MRT).
 //
 // Drawn on a full-rect ColorRect inside a reduced-resolution SubViewport that is
-// TWICE as wide as the cloud image:
-//   left half  = cloud colour (premultiplied, HDR) blended with last frame
-//   right half = rough cloud depth: entry distance (RG) and the distance where
-//                the cloud becomes 50% opaque (BA), each packed into 16 bits
+// one and a half times as wide as the cloud image:
+//   left      = cloud colour (premultiplied, HDR) blended with last frame
+//   top right = rough cloud depth at half width and height: entry distance (RG)
+//               and the distance where the cloud becomes 50% opaque (BA), each
+//               packed into 16 bits. Below it is unused.
 //
 // Empty space is skipped by sphere tracing the baked signed distance fields.
 //
@@ -89,6 +90,9 @@ uniform float fltFogDistance = 30000.0;
 // Debug
 uniform bool bolUseSdf = true;            // off = plain fixed-step march (for comparison)
 uniform bool bolDebugSteps = false;       // colour = step count heatmap
+
+// Size of the colour part in pixels; the depth part is half of it, rounded up.
+uniform ivec2 vc2iColorSize = ivec2(8, 8);
 
 // Temporal
 uniform int intFrame = 0;
@@ -240,8 +244,11 @@ float decode_depth(float fltEnc) {
 }
 
 void fragment() {
-	bool bolDepthHalf = UV.x >= 0.5;
-	vec2 vc2Uv = vec2(fract(UV.x * 2.0), UV.y);
+	ivec2 vc2iDepthSize = (vc2iColorSize + 1) / 2;
+	vec2 vc2Texel = UV * vec2(float(vc2iColorSize.x + vc2iDepthSize.x), float(vc2iColorSize.y));
+	bool bolDepthHalf = vc2Texel.x >= float(vc2iColorSize.x);
+	vec2 vc2Uv = bolDepthHalf ? (vc2Texel - vec2(float(vc2iColorSize.x), 0.0)) / vec2(vc2iDepthSize) : vc2Texel / vec2(vc2iColorSize);
+	bool bolUnused = bolDepthHalf && vc2Uv.y > 1.0;
 	vec2 vc2Pixel = floor(FRAGCOORD.xy);
 
 	// Camera ray (canvas UV has y down).
@@ -272,7 +279,9 @@ void fragment() {
 	float fltPhase = mix(henyey_greenstein(fltCosSun, 0.75), henyey_greenstein(fltCosSun, -0.2), 0.35);
 	float fltPhaseSoft = henyey_greenstein(fltCosSun, 0.3);
 
-	float fltJitter = ign(vc2Pixel + float(intFrame % 64) * vec2(5.588238, 3.17));
+	// Colour hides its steps with jitter that blending smooths out. Depth is not
+	// blended, so jitter would show there as speckle on meshes inside cloud.
+	float fltJitter = bolDepthHalf ? 0.5 : ign(vc2Pixel + float(intFrame % 64) * vec2(5.588238, 3.17));
 	float fltT = vc2Range.x + fltJitter * fltStepBase;
 	float fltTransmit = 1.0;
 	vec3 vc3Light = vec3(0.0);
@@ -304,9 +313,13 @@ void fragment() {
 		}
 	}
 
-	if (vc2Range.x < vc2Range.y) {
+	if (vc2Range.x < vc2Range.y && !bolUnused) {
 		for (int intI = 0; intI < 256; intI++) {
 			if (intI >= intMaxSteps || fltT >= vc2Range.y) {
+				break;
+			}
+			// Depth only needs the entry and half-opaque points.
+			if (bolDepthHalf && fltHalfOpaque >= 0.0) {
 				break;
 			}
 			// Opaque: stop, unless a light further in could still glow through.
@@ -450,12 +463,11 @@ void fragment() {
 			vec2 vc2PrevUv = vec2(vc2PrevNdc.x * 0.5 + 0.5, 0.5 - vc2PrevNdc.y * 0.5);
 			if (all(greaterThanEqual(vc2PrevUv, vec2(0.0))) && all(lessThanEqual(vc2PrevUv, vec2(1.0)))) {
 				vec2 vc2HistSize = vec2(textureSize(texHistory, 0));
-				float fltHalfTexel = 0.5 / vc2HistSize.x;
-				vec2 vc2ColorUv = vec2(clamp(vc2PrevUv.x * 0.5, fltHalfTexel, 0.5 - fltHalfTexel), vc2PrevUv.y);
+				float fltColorWidth = float(vc2iColorSize.x);
+				vec2 vc2ColorUv = vec2(clamp(vc2PrevUv.x * fltColorWidth, 0.5, fltColorWidth - 0.5) / vc2HistSize.x, vc2PrevUv.y);
 				vec4 vc4History = texture(texHistory, vc2ColorUv) / vec4(fltColorEncode, fltColorEncode, fltColorEncode, 1.0);
 				// Disocclusion check against last frame's stored depth.
-				ivec2 vc2iDepthPixel = ivec2(vec2(0.5 + vc2PrevUv.x * 0.5, vc2PrevUv.y) * vc2HistSize);
-				vc2iDepthPixel = clamp(vc2iDepthPixel, ivec2(0), ivec2(vc2HistSize) - 1);
+				ivec2 vc2iDepthPixel = min(ivec2(vc2PrevUv * vec2(vc2iDepthSize)), vc2iDepthSize - 1) + ivec2(vc2iColorSize.x, 0);
 				float fltPrevEntry = decode_depth(unpack16(texelFetch(texHistory, vc2iDepthPixel, 0).rg));
 				float fltBlend = fltHistoryBlend;
 				if ((fltPrevEntry < 0.0) != (fltEntry < 0.0)) {
