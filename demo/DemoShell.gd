@@ -9,8 +9,10 @@ const dicSceneArray: Array[Dictionary] = [
 	{"name": "Clouds", "path": "res://demo/web_cloud_demo.tscn"},
 	{"name": "Dust storm", "path": "res://demo/web_cloud_storm_demo.tscn"},
 ]
-## Same colour as the boot splash in the project settings, so they join up.
-const colBackground := Color(0.13, 0.17, 0.25)
+## The boot splash in the project settings uses the same picture, colour and
+## fit, so the start-up splash and this screen look like one.
+const resLoadingPicture := preload("res://demo/loading_screen.png")
+const colBackground := Color.BLACK
 ## Frames drawn behind the loading screen after the clouds report finished, so
 ## the blending between frames has smoothed them out.
 const intExtraFrames := 10
@@ -54,8 +56,16 @@ func _build_loading() -> void:
 	(nodLoading as ColorRect).color = colBackground
 	nodLoading.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(nodLoading)
+	var nodPicture := TextureRect.new()
+	nodPicture.texture = resLoadingPicture
+	nodPicture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	nodPicture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	nodPicture.set_anchors_preset(Control.PRESET_FULL_RECT)
+	nodLoading.add_child(nodPicture)
+	# Text and bar in the empty part below the picture's icons.
 	var nodCentre := CenterContainer.new()
 	nodCentre.set_anchors_preset(Control.PRESET_FULL_RECT)
+	nodCentre.anchor_top = 0.66
 	nodLoading.add_child(nodCentre)
 	var nodColumn := VBoxContainer.new()
 	nodColumn.add_theme_constant_override("separation", 14)

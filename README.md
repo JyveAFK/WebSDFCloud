@@ -11,7 +11,7 @@ Open the project and run it. There are two demos:
 | **F1** | Clouds (starts first) | `demo/web_cloud_demo.tscn` |
 | **F2** | Dust storm | `demo/web_cloud_storm_demo.tscn` |
 
-Press the key, or click its name at the bottom left (**H** hides it with the rest of the text). Each demo shows a "please wait" screen until its clouds are finished; `demo/DemoShell.gd` is a working example of that for your own game.
+Press the key, or click its name at the bottom left (**H** hides it with the rest of the text). Each demo shows a "please wait" screen until its clouds are finished (the picture is `demo/loading_screen.png`, also used as the start-up splash); `demo/DemoShell.gd` is a working example of that for your own game.
 
 ## How it works
 
