@@ -146,7 +146,7 @@ The grey "ladder" ships are placed 60 m in front of the cloud, then 30, 90 and 2
 
 ## Known limits / next steps
 
-* **Storm front and fog lights are only tested in Compatibility** (desktop and a web export), not Forward+ or Mobile. In software rendering the wall added about 60% to a frame and four lights about another 15%.
+* **Storm front and fog lights are only tested in Compatibility** (desktop and a web export), not Forward+ or Mobile. In software rendering the wall added about 60% to a frame and the storm demo's lights another 15 to 25%.
 * **One 20 km tile repeated.** Fine for a prototype; the 3x3 streamed cells from your other cloud projects would remove the repetition (bake one shape volume per cell and pick the texture per ray segment, or atlas them).
 * **Depth is per low-res pixel.** At mesh silhouettes the 4-tap composite keeps halos small but not zero. The default scale is now 0.75 for tighter edges; 0.5 is about 2.2x cheaper if you need the speed.
 * **Your PaintedClouds points** can feed this baker directly: `_scatter_and_splat` only needs a list of spheres (centre, radius, base height).
