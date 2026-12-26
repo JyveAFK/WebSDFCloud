@@ -10,6 +10,7 @@ Open the project and run it. There are two demos:
 | --- | --- | --- |
 | **F1** | Clouds (starts first) | `demo/web_cloud_demo.tscn` |
 | **F2** | Dust storm | `demo/web_cloud_storm_demo.tscn` |
+| **F3** | Tear gas in a street | `demo/web_gas_demo.tscn` |
 
 Press the key, or click its name at the bottom left (**H** hides it with the rest of the text). Each demo shows a "please wait" screen until its clouds are finished (the picture is `demo/loading_screen.png`, also used as the start-up splash); `demo/DemoShell.gd` is a working example of that for your own game.
 
@@ -107,6 +108,41 @@ Attach `WebCloudLight.gd` to an `OmniLight3D`. It lights meshes as usual, and th
 * `bolFogShadows` off is cheaper and gives an even halo.
 * `flash(peak_energy, seconds)` is for lightning and weapon fire. Flashes are at full brightness on their first frame and leave no trail.
 * The renderer draws the strongest lights near the camera: `intMaxFogLights` (6), or `intMaxFogLightsWeb` (3) in a web export. `fltFogLightDimming` sets how deep a light can be and still show.
+
+### Tear gas and smoke (`web_gas/`)
+
+Gas that billows out at ground level, creeps around walls and blocks sight. It is separate from the
+clouds (centimetres instead of kilometres) and works without them.
+
+1. Add a `Node3D` with `WebGasField.gd` on the ground in the middle of the area and set `vc3Size`.
+   At start-up it finds the solid cells: anything with a collision shape on `intCollisionMask`, except
+   rigid bodies. Call `rescan()` if walls move.
+2. Throw a canister, or release gas yourself:
+
+```gdscript
+var nodCanister := WebGasCanister.new()
+nodCanister.fltVolume = 1500.0            # cubic metres of gas
+add_child(nodCanister)
+nodCanister.global_position = vc3Muzzle
+nodCanister.launch_at(vc3Target, 1.2)     # lands there in 1.2 s, trailing smoke
+
+nodField.release(vc3Position, 1200.0, 20.0)  # volume, seconds before it clears
+```
+
+Two separate options, which can be mixed:
+
+- `intType`: `TEAR_GAS`, `SMOKE`, `STEAM`, `SAND`, or `CUSTOM` (your own four colours).
+- `intStyle`: `ANIME` (flat tones, ink lines), `FLUFFY` (smooth, soft edges) or `DUSTY` (hazy).
+
+For gameplay: `is_in_gas(position)`, `get_gas_depth(position)` and `get_visibility(from, to)` (1 = clear,
+0 = nothing; gas only, so check walls with a raycast).
+
+How it works: each release works out how far every cell is from the source *going around walls*. That
+distance minus how far the gas has spread is a distance field, so spreading only changes one number per
+release. It spreads by volume, so gas goes further in narrow streets.
+
+Limits: 8 releases at once (a ninth replaces the oldest), one release takes 0.1 to 0.2 s of work spread
+over frames, walls should be at least half a cell (0.38 m) thick, and gas stops at the edge of the box.
 
 ### Gameplay queries (CPU, cheap)
 
