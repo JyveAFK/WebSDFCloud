@@ -3,11 +3,13 @@ extends CanvasLayer
 ## and a bar at the bottom for changing demo (F1, F2, ... or click).
 ##
 ## To add a demo: list it in dicSceneArray, then put a CanvasLayer with this
-## script in its scene, with nodClouds set (and nodFront, if it has one).
+## script in its scene, with nodClouds set (and nodFront, if it has one), or
+## nodGas for a scene with gas and no clouds.
 
 const dicSceneArray: Array[Dictionary] = [
 	{"name": "Clouds", "path": "res://demo/web_cloud_demo.tscn"},
 	{"name": "Dust storm", "path": "res://demo/web_cloud_storm_demo.tscn"},
+	{"name": "Tear gas", "path": "res://demo/web_gas_demo.tscn"},
 ]
 ## The boot splash in the project settings uses the same picture, colour and
 ## fit, so the start-up splash and this screen look like one.
@@ -22,6 +24,7 @@ const fltTimeoutSeconds := 30.0
 
 @export var nodClouds: WebCloudRenderer
 @export var nodFront: WebCloudFront
+@export var nodGas: WebGasField
 
 var nodLoading: Control
 var nodTitle: Label
@@ -46,7 +49,10 @@ func _ready() -> void:
 	_build_bar()
 	_build_loading()
 	# Nobody can see the clouds fade in, so have them finished straight away.
-	nodClouds.skip_fade()
+	if nodClouds != null:
+		nodClouds.skip_fade()
+	if nodGas != null:
+		nodGas.scan_progress.connect(_on_gas_progress)
 	if nodFront != null:
 		nodFront.bake_progress.connect(_on_front_progress)
 
@@ -70,7 +76,7 @@ func _build_loading() -> void:
 	var nodColumn := VBoxContainer.new()
 	nodColumn.add_theme_constant_override("separation", 14)
 	nodCentre.add_child(nodColumn)
-	nodTitle = _add_label(nodColumn, "Building the clouds, please wait...", 28)
+	nodTitle = _add_label(nodColumn, "Building the clouds, please wait..." if nodClouds != null else "Preparing the street, please wait...", 28)
 	nodProgress = ProgressBar.new()
 	nodProgress.custom_minimum_size = Vector2(460, 24)
 	nodProgress.max_value = 1.0
@@ -150,8 +156,19 @@ func _on_front_progress(strStage: String, fltProgress: float) -> void:
 	fltFrontProgress = fltProgress
 
 
+func _on_gas_progress(fltProgress: float) -> void:
+	nodProgress.value = maxf(nodProgress.value, fltProgress)
+	nodStage.text = "Finding the walls  %d%%" % roundi(fltProgress * 100.0)
+
+
 func _process(fltDelta: float) -> void:
 	if not bolLoading:
+		return
+	if nodClouds == null:
+		if nodGas == null or nodGas.bolReady:
+			intFramesDone += 1
+			if intFramesDone >= intExtraFrames:
+				_reveal()
 		return
 	var bolFrontReady := nodFront == null or nodFront.bolReady
 	nodProgress.value = maxf(nodProgress.value, nodClouds.get_forming_progress() * (1.0 if bolFrontReady else 0.9))
