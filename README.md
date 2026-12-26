@@ -78,6 +78,18 @@ Far from the origin, float precision falls off. The clouds handle a floating ori
 
 Either way, the clouds and the frame-to-frame blending carry on without a seam. Shifting by 123 km x 99 km in the test changed the image no more than one frame to the next does. The shift is stored in `vc3WorldOffset` (local position + offset = absolute cloud position). Inside the shader it is wrapped to one cloud tile and one noise period, so precision never degrades however far you travel. `get_cloud_distance()` and `get_cloud_density()` take scene positions and add the offset for you.
 
+### Styles
+
+`intStyle` on the renderer changes how clouds are drawn; it can be switched while running (**Y** in the demos).
+
+- `FLUFFY`: soft and realistic (the default).
+- `ANIME`: solid puffs in three flat tones with thin outlines (`fltInkStrength`, `colInk`; 0 = no lines).
+  The dust wall is drawn this way too. About 15 to 20% slower than fluffy in software rendering.
+- `DUSTY`: thin, hazy cloud tinted with `colDusty`. About 40 to 50% slower, as rays go deeper.
+
+`colCloud` tints the clouds in the other two styles. Outlines follow the half-size depth image, so they
+are slightly stepped up close; a higher `fltResolutionScale` makes them finer.
+
 ### Cloud shadows
 
 Turn on `bolCloudShadows` and meshes darken where clouds sit between them and the sun. The composite marches the cloud volume toward the sun from each mesh pixel (`intShadowSteps`, default 6). `fltShadowStrength` (default 0.6) sets how dark full cover gets, and `fltShadowDensity` sets how quickly cloud turns into shadow. Shadows fade with the sun's daylight and with the cloud fade. This is a screen-space approximation: it darkens the whole lit colour, so emissive parts dim too, and the meshes' own lighting is unchanged.
@@ -134,6 +146,7 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 | K | SDF skipping on/off |
 | O | Cloud shadows on/off (the green test deck sits below the clouds) |
 | T | Temporal blending on/off |
+| Y | Style: anime, fluffy, dusty (also in the dust storm demo) |
 | Z | Soft / hard mesh depth |
 | F | Debug: cloud depth, mesh visibility, step heatmap |
 | V | Escort ship on/off |

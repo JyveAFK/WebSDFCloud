@@ -2,7 +2,7 @@ extends Node3D
 ## WebClouds demo: fly through the clouds and check how meshes sit in front of,
 ## inside and behind them.
 ##
-## Keys: 1/2/3 quality, R resolution scale, T temporal on/off, Z soft/hard depth,
+## Keys: 1/2/3 quality, Y style (anime, fluffy, dusty), R resolution scale, T temporal on/off, Z soft/hard depth,
 ## V escort ship on/off, F debug view, K SDF skipping on/off, O cloud shadows, arrows = sun,
 ## H hide HUD, G next viewpoint.
 ## Run with `-- --capture=<dir>` to save a set of screenshots and quit.
@@ -203,6 +203,8 @@ func _unhandled_input(objEvent: InputEvent) -> void:
 			nodHud.visible = not nodHud.visible
 		KEY_O:
 			nodClouds.bolCloudShadows = not nodClouds.bolCloudShadows
+		KEY_Y:
+			nodClouds.intStyle = ((nodClouds.intStyle + 1) % 3) as WebCloudRenderer.CloudStyle
 		KEY_K:
 			nodClouds.bolUseSdf = not nodClouds.bolUseSdf
 		KEY_G:
@@ -273,7 +275,7 @@ func _update_hud() -> void:
 		"Cloud pass %dx%d (scale %.2f)   quality %s, %d steps   SDF skipping %s   temporal %s   depth %s" % [nodClouds.vc2iCloudSize.x, nodClouds.vc2iCloudSize.y, nodClouds.fltResolutionScale, WebCloudRenderer.Quality.keys()[nodClouds.intQuality], nodClouds.intMaxSteps, "on" if nodClouds.bolUseSdf else "OFF", "on" if nodClouds.bolTemporal else "off", "soft" if nodClouds.bolSoftDepth else "hard"],
 		"Altitude %.0f m   %s (distance %.0f m, density %.2f)   speed %.0f m/s   debug %s" % [vc3Cam.y, strWhere, fltDist, nodClouds.get_cloud_density(vc3Cam), nodCamera.fltSpeed, strDebug],
 		"Cloud shadows %s   floating origin %s, world offset (%.0f, %.0f, %.0f)" % ["on" if nodClouds.bolCloudShadows else "off", "auto" if nodClouds.bolAutoFloatingOrigin else "off", nodClouds.vc3WorldOffset.x, nodClouds.vc3WorldOffset.y, nodClouds.vc3WorldOffset.z],
-		"Click/RMB look  WASD QE move  Shift fast  Wheel speed  1/2/3 quality  R res  K SDF  O shadows  T temporal  Z depth  V escort  F debug  G viewpoint  Arrows sun  H hide",
+		"Click/RMB look  WASD QE move  Shift fast  Wheel speed  1/2/3 quality  R res  K SDF  O shadows  Y style  T temporal  Z depth  V escort  F debug  G viewpoint  Arrows sun  H hide",
 	])
 
 
