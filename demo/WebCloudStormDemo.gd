@@ -200,6 +200,8 @@ func _unhandled_input(objEvent: InputEvent) -> void:
 			_strike()
 		KEY_N:
 			_set_night(not bolNight)
+		KEY_Y:
+			nodClouds.intStyle = ((nodClouds.intStyle + 1) % 3) as WebCloudRenderer.CloudStyle
 		KEY_R:
 			_send_back()
 		KEY_G:
@@ -222,7 +224,7 @@ func _process(fltDelta: float) -> void:
 	nodHud.text = "\n".join([
 		"WebClouds storm   %d fps   cloud pass %dx%d" % [Engine.get_frames_per_second(), nodClouds.vc2iCloudSize.x, nodClouds.vc2iCloudSize.y],
 		"Wall %s at %.0f m/s   dust %.0f m from camera   engulfed %.0f%%   morph %.0f%%   %s" % ["moving" if nodFront.bolMoving else "stopped", nodFront.fltSpeed, nodClouds.get_cloud_distance(nodCamera.global_position), nodFront.fltEngulfed * 100.0, nodFront.fltMorph * 100.0, strBakeText],
-		"Space start/stop  +/- speed  M morph  B new shape  L lightning  N night  R send back  G viewpoint  H hide  Click look  WASD QE fly  Shift fast",
+		"Space start/stop  +/- speed  M morph  B new shape  L lightning  N night  Y style  R send back  G viewpoint  H hide  Click look  WASD QE fly  Shift fast",
 	])
 
 

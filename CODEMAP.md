@@ -82,6 +82,8 @@ Names carry a type prefix (`flt`, `int`, `bol`, `vc3`, `nod`, `res`); keep to th
   Changing them on data that is already baked does nothing until it is rebaked.
 - **Cloud shapes themselves:** `_scatter_and_splat()` and `_add_deck()` in `WebCloudBaker.gd`.
 - **Look (density, wisps, haze):** the Look settings on the renderer, then `cloud_density()` in the march.
+- **Anime style:** `anime_shade()` and the `bolAnime` branch in the march; outlines are `ink_at()` in the
+  composite. **Other styles:** where `intStyle` is read in the renderer.
 - **Dust wall shape:** `_shape_front()` in the baker and the Front settings in `WebCloudFrontData.gd`, then
   bake. **Its colour and billows:** the settings on `WebCloudFront`, then `front_density()` in the march.
 - **Lights in fog:** `_set_light_uniforms()` in the renderer, then `light_transmit()` and the point light

@@ -79,6 +79,11 @@ uniform vec3 vc3DetailOffsetLow = vec3(0.0);
 uniform vec3 vc3DetailOffsetHigh = vec3(0.0);
 uniform float fltSilverIntensity = 0.6;
 
+// Style
+uniform bool bolAnime = false;             // solid puffs in three flat tones
+uniform vec3 vc3CloudColor = vec3(1.0);    // tint of the cloud layer
+uniform float fltAnimeDensity = 0.10;      // density where a puff's surface is
+
 // March
 uniform int intMaxSteps = 96;
 uniform int intLightSteps = 5;
@@ -206,6 +211,57 @@ float light_transmit(vec3 vc3P, vec3 vc3ToLight) {
 	return 0.3 * exp(-fltOptical) + 0.35 * exp(-fltOptical * fltLightReach * 0.5) + 0.35 * exp(-fltOptical * fltLightReach * 0.1);
 }
 
+// Smooth density of both volumes, for the surface of anime puffs.
+// x = density, y = 1 where it is dust.
+vec2 puff_density(vec3 vc3P) {
+	float fltCloud = 0.0;
+	if (bolCloudLayer && vc3P.y < fltCloudTop && vc3P.y > fltCloudBottom) {
+		fltCloud = cloud_density(vc3P, sample_shape(vc3P).y, 1e9, false);
+	}
+	float fltDust = 0.0;
+	if (bolFront) {
+		vec3 vc3Local = (matFrontInv * vec4(vc3P, 1.0)).xyz;
+		if (inside_front(vc3Local)) {
+			fltDust = front_density(vc3Local, sample_front(vc3Local).y, 1e9, false);
+		}
+	}
+	return vec2(max(fltCloud, fltDust), step(fltCloud, fltDust));
+}
+
+// Colour of an anime puff where the ray meets its surface.
+vec3 anime_shade(vec3 vc3P, vec3 vc3Rd, float fltT, float fltDustShare) {
+	float fltE = 80.0 + fltT * 0.012;  // calmer tones far away
+	const vec2 vc2K = vec2(1.0, -1.0);
+	vec3 vc3N = -(vc2K.xyy * puff_density(vc3P + vc2K.xyy * fltE).x + vc2K.yyx * puff_density(vc3P + vc2K.yyx * fltE).x
+		+ vc2K.yxy * puff_density(vc3P + vc2K.yxy * fltE).x + vc2K.xxx * puff_density(vc3P + vc2K.xxx * fltE).x);
+	vc3N = normalize(vc3N + vec3(0.0, 1e-5, 0.0));
+	// Flat tones need side light to show form: with the sun behind the camera,
+	// slide the painted light round a little.
+	vec3 vc3Right = matCamBasis[0];
+	vec3 vc3Back = matCamBasis[2];
+	vec3 vc3Key = normalize(vc3SunDir + (vc3Right * 0.6 - vc3Back * 0.6) * max(dot(vc3SunDir, vc3Back), 0.0));
+	float fltShade = exp(-sun_optical_depth(vc3P + vc3N * 60.0) * 0.12);
+	float fltTone = (dot(vc3N, vc3Key) * 0.5 + 0.5) * mix(0.55, 1.0, fltShade);
+	float fltSoft = 0.015;
+	// Squared: light picks up the dust colour at every bounce, as in the soft style.
+	vec3 vc3Albedo = mix(vc3CloudColor, vc3FrontColor * vc3FrontColor * 1.15, fltDustShare);
+	vec3 vc3Lit = vc3SunColor * 0.056 + vc3AmbientTop * 0.25;
+	vec3 vc3Mid = vc3SunColor * 0.030 + vc3AmbientTop * 0.55;
+	vec3 vc3Dark = vc3SunColor * 0.014 + vc3AmbientTop * 0.62;
+	vec3 vc3C = mix(vc3Dark, vc3Mid, smoothstep(0.30 - fltSoft, 0.30 + fltSoft, fltTone));
+	vc3C = mix(vc3C, vc3Lit, smoothstep(0.56 - fltSoft, 0.56 + fltSoft, fltTone)) * vc3Albedo;
+	for (int intL = 0; intL < intLightCount; intL++) {
+		vec3 vc3To = vc4LightPosArray[intL].xyz - vc3P;
+		float fltDist = length(vc3To);
+		float fltNear = clamp(1.0 - fltDist / vc4LightPosArray[intL].w, 0.0, 1.0);
+		float fltGlow = fltNear * fltNear * (0.4 + 0.6 * max(dot(vc3N, vc3To / max(fltDist, 1.0)), 0.0));
+		// Rings of light, like the tones.
+		fltGlow = (smoothstep(0.03, 0.05, fltGlow) + smoothstep(0.18, 0.20, fltGlow) + smoothstep(0.45, 0.47, fltGlow)) * 0.33;
+		vc3C += vc4LightColorArray[intL].rgb * vc3Albedo * fltGlow * 0.22;
+	}
+	return vc3C;
+}
+
 vec2 slab_range(vec3 vc3Ro, vec3 vc3Rd) {
 	// Ray distance range inside the cloud slab; x > y means no hit.
 	if (abs(vc3Rd.y) < 1e-5) {
@@ -289,6 +345,7 @@ void fragment() {
 	float fltHalfOpaque = fltNoCloud;
 	int intStepsTaken = 0;
 	float fltViewOptical = 0.0;
+	float fltLastT = fltT;
 	bool bolDustHalf = false;  // the half-opaque point is mostly dust, so it moves
 
 	// Lights this ray passes: closest approach along the ray and distance there.
@@ -358,8 +415,38 @@ void fragment() {
 			}
 			if (bolUseSdf && fltSkip > 0.0) {
 				// Sphere trace through clear air.
+				fltLastT = fltT;
 				fltT += max(fltSkip, fltStep);
 				continue;
+			}
+			if (bolAnime) {
+				// As puff_density(), from the shapes sampled above.
+				float fltCloudPuff = cloud_density(vc3P, vc2S.y, 1e9, false);
+				float fltDustPuff = bolFront ? front_density(vc3Local, vc3F.y, 1e9, false) : 0.0;
+				vec2 vc2Puff = vec2(max(fltCloudPuff, fltDustPuff), step(fltCloudPuff, fltDustPuff));
+				if (vc2Puff.x < fltAnimeDensity) {
+					fltLastT = fltT;
+					fltT += fltStep;
+					continue;
+				}
+				// Inside a puff: home in on where its surface is.
+				float fltOut = fltLastT;
+				for (int intJ = 0; intJ < 5; intJ++) {
+					float fltMid = (fltOut + fltT) * 0.5;
+					if (puff_density(vc3Ro + vc3Rd * fltMid).x < fltAnimeDensity) {
+						fltOut = fltMid;
+					} else {
+						fltT = fltMid;
+					}
+				}
+				fltEntry = fltT;
+				fltHalfOpaque = fltT;
+				fltTransmit = 0.0;
+				bolDustHalf = vc2Puff.y > 0.5;
+				if (!bolDepthHalf) {
+					vc3Light = anime_shade(vc3Ro + vc3Rd * fltT, vc3Rd, fltT, vc2Puff.y);
+				}
+				break;
 			}
 			float fltLayerSigma = cloud_density(vc3P, vc2S.y, fltT, !bolDepthHalf) * fltExtinction;
 			float fltDustSigma = bolFront ? front_density(vc3Local, vc3F.y, fltT, !bolDepthHalf) * fltFrontExtinction : 0.0;
@@ -376,7 +463,7 @@ void fragment() {
 					// Multiple-scattering approximation (3 octaves) keeps shadowed sides
 					// bright. Dust tints the light again at every bounce; cloud is white.
 					float fltDustShare = fltDustSigma / fltSigma;
-					vec3 vc3Albedo = mix(vec3(1.0), vc3FrontColor, fltDustShare);
+					vec3 vc3Albedo = mix(vc3CloudColor, vc3FrontColor, fltDustShare);
 					vec3 vc3Sun = vc3Albedo * (exp(-fltOptical) * fltPhase + vc3Albedo * (0.5 * exp(-fltOptical * 0.25) * fltPhaseSoft + vc3Albedo * (0.25 * exp(-fltOptical * 0.0625) * 0.08)));
 					// Powder: darkens the sun-facing rim slightly, deepens folds.
 					float fltPowder = 1.0 - exp(-fltSigma * 400.0);

@@ -17,6 +17,9 @@ uniform float fltCameraFar = 4000.0;
 uniform bool bolSoftDepth = true;
 uniform float fltMinSoftThickness = 60.0;
 uniform float fltCloudOpacity = 1.0;
+// Outlines of the anime style, found where the cloud depth jumps. 0 = none.
+uniform float fltInkStrength = 0.0;
+uniform vec3 vc3InkColor = vec3(0.1, 0.14, 0.28);
 #include "res://web_clouds/shaders/web_cloud_shadow.gdshaderinc"
 
 uniform int intDebugView = 0; // 1 = cloud entry depth, 2 = mesh visibility factor
@@ -32,6 +35,25 @@ float decode_depth(float fltEnc) {
 		return fltNoCloud;
 	}
 	return (exp2(fltEnc * log2(1.0 + fltDepthEncodeMax / 50.0)) - 1.0) * 50.0;
+}
+
+// Entry distance at one depth pixel; no cloud counts as very far.
+float entry_at(ivec2 vc2iPixel, ivec2 vc2iDepthSize) {
+	vec4 vc4Dep = texelFetch(texCloud, clamp(vc2iPixel, ivec2(0), vc2iDepthSize - 1) + ivec2(vc2iColorSize.x, 0), 0);
+	float fltEntry = decode_depth(unpack16(vc4Dep.rg));
+	return fltEntry < 0.0 ? 1e6 : fltEntry;
+}
+
+// 1 where something clearly nearer than its neighbours ends: a puff's outline.
+float ink_at(ivec2 vc2iPixel, ivec2 vc2iDepthSize) {
+	float fltHere = entry_at(vc2iPixel, vc2iDepthSize);
+	float fltAcross = entry_at(vc2iPixel + ivec2(1, 0), vc2iDepthSize) - fltHere;
+	float fltBack = entry_at(vc2iPixel - ivec2(1, 0), vc2iDepthSize) - fltHere;
+	float fltDown = entry_at(vc2iPixel + ivec2(0, 1), vc2iDepthSize) - fltHere;
+	float fltUp = entry_at(vc2iPixel - ivec2(0, 1), vc2iDepthSize) - fltHere;
+	// A slope rises on one side and falls on the other; only a jump adds up.
+	float fltJump = max(max(fltAcross, fltBack) + min(min(fltAcross, fltBack), 0.0), max(fltDown, fltUp) + min(min(fltDown, fltUp), 0.0));
+	return smoothstep(0.05, 0.12, fltJump / (fltHere + 400.0)) * (1.0 - smoothstep(9000.0, 24000.0, fltHere));
 }
 
 void vertex() {
@@ -72,14 +94,18 @@ void fragment() {
 	float fltVisibleSum = 0.0;
 	float fltVisibleWeight = 0.0;
 	float fltDebug = 0.0;
+	float fltInk = 0.0;
 	for (int intTap = 0; intTap < 4; intTap++) {
 		ivec2 vc2iOffset = ivec2(intTap & 1, intTap >> 1);
 		vec2 vc2W = mix(1.0 - vc2Frac, vc2Frac, vec2(vc2iOffset));
 		vc4Sum += vc2W.x * vc2W.y * texelFetch(texCloud, clamp(vc2iBase + vc2iOffset, ivec2(0), vc2iColorSize - 1), 0);
+		vec2 vc2D = mix(1.0 - vc2DepthFrac, vc2DepthFrac, vec2(vc2iOffset));
+		if (fltInkStrength > 0.0) {
+			fltInk += vc2D.x * vc2D.y * ink_at(vc2iDepthBase + vc2iOffset, vc2iDepthSize);
+		}
 		if (bolSky && intDebugView == 0) {
 			continue;
 		}
-		vec2 vc2D = mix(1.0 - vc2DepthFrac, vc2DepthFrac, vec2(vc2iOffset));
 		// Never quite zero, so a cloud seen by only one tap still counts.
 		float fltWeight = vc2D.x * vc2D.y + 1e-3;
 		vec4 vc4Dep = texelFetch(texCloud, clamp(vc2iDepthBase + vc2iOffset, ivec2(0), vc2iDepthSize - 1) + ivec2(vc2iColorSize.x, 0), 0);
@@ -102,6 +128,9 @@ void fragment() {
 		fltVisibleWeight += fltWeight;
 	}
 	float fltInFront = bolSky ? 1.0 : (fltVisibleWeight > 0.0 ? fltVisibleSum / fltVisibleWeight : 0.0);
+	if (fltInkStrength > 0.0) {
+		vc4Sum.rgb = mix(vc4Sum.rgb, vc3InkColor * vc4Sum.a / fltColorDecode, smoothstep(0.1, 1.0, fltInk) * fltInkStrength);
+	}
 	vc4Sum *= fltInFront;
 	if (intDebugView == 2) {
 		fltDebug = fltInFront;

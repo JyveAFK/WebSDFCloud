@@ -30,6 +30,7 @@ signal fade_finished(fltOpacity: float)
 signal origin_shifted(vc3Shift: Vector3)
 
 enum Quality { LOW, MEDIUM, HIGH }
+enum CloudStyle { ANIME, FLUFFY, DUSTY }
 
 ## Camera to render clouds for. Leave empty to follow the viewport's active
 ## camera (re-checked every frame, so switching cameras works).
@@ -111,6 +112,20 @@ enum Quality { LOW, MEDIUM, HIGH }
 @export var bolDebugSteps: bool = false
 
 @export_group("Look")
+## How the clouds (and the dust wall) are drawn. FLUFFY = soft and realistic,
+## ANIME = solid puffs in three flat tones, DUSTY = thin, hazy and tinted.
+@export var intStyle: CloudStyle = CloudStyle.FLUFFY:
+	set(value):
+		if value != intStyle:
+			intStyle = value
+			reset_history()
+## Strength of the outlines in the ANIME style, 0 = none.
+@export_range(0.0, 1.0) var fltInkStrength: float = 0.6
+@export var colInk: Color = Color(0.1, 0.14, 0.28)
+## Tint of the clouds. Leave white for ordinary clouds.
+@export var colCloud: Color = Color.WHITE
+## Tint used instead of colCloud by the DUSTY style.
+@export var colDusty: Color = Color(0.86, 0.72, 0.56)
 ## How quickly light is absorbed inside a cloud (higher = denser, darker cores).
 @export_range(0.0, 0.2, 0.001) var fltExtinction: float = 0.035
 ## How much the detail noise eats into the base shape (higher = wispier clouds).
@@ -424,7 +439,11 @@ func _process(fltDelta: float) -> void:
 	resMaterial.set_shader_parameter("intMaxSteps", intMaxSteps)
 	resMaterial.set_shader_parameter("intLightSteps", _intLightSteps)
 	resMaterial.set_shader_parameter("fltStepBase", _fltStepBase)
-	resMaterial.set_shader_parameter("fltExtinction", fltExtinction)
+	var bolDusty := intStyle == CloudStyle.DUSTY
+	var colTint := colDusty if bolDusty else colCloud
+	resMaterial.set_shader_parameter("bolAnime", intStyle == CloudStyle.ANIME)
+	resMaterial.set_shader_parameter("vc3CloudColor", Vector3(colTint.r, colTint.g, colTint.b))
+	resMaterial.set_shader_parameter("fltExtinction", fltExtinction * (0.2 if bolDusty else 1.0))
 	resMaterial.set_shader_parameter("fltErosion", fltErosion)
 	resMaterial.set_shader_parameter("fltEdgeErosion", fltEdgeErosion)
 	resMaterial.set_shader_parameter("fltDetailScaleLow", fltDetailScaleLow)
@@ -449,6 +468,8 @@ func _process(fltDelta: float) -> void:
 	_resCompositeMaterial.set_shader_parameter("fltColorDecode", 1.0 if bolHdrStorage else 4.0)
 	_resCompositeMaterial.set_shader_parameter("fltCameraFar", nodActiveCamera.far)
 	_resCompositeMaterial.set_shader_parameter("bolSoftDepth", bolSoftDepth)
+	_resCompositeMaterial.set_shader_parameter("fltInkStrength", fltInkStrength if intStyle == CloudStyle.ANIME and not bolDebugSteps else 0.0)
+	_resCompositeMaterial.set_shader_parameter("vc3InkColor", Vector3(colInk.r, colInk.g, colInk.b) * lerpf(0.25, 1.0, _fltDaylight))
 	_set_shadow_uniforms(nodFront)
 	_set_composite_view_uniforms(dicView)
 	_update_fade(fltDelta)
