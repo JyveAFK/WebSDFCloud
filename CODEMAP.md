@@ -32,7 +32,8 @@ Where things are. What it does, its settings, demo keys and known limits: [READM
 | `shaders/web_cloud_shadow.gdshaderinc` | Cloud and dust shadows on meshes. | Included by the composite |
 | `shaders/web_cloud_front.gdshaderinc` | Where the dust wall is and how to sample it. | Included by the march and the shadow file |
 | `baked/web_cloud_front.res`, `baked/web_cloud_front_b.res` | Two dust wall shapes. Generated. | |
-| `baked/web_cloud_data.res` | The shipped bake. Generated: remake it, don't edit it. | |
+| `baked/web_cloud_stratocumulus.res`, `baked/web_cloud_altocumulus.res` | The other cloud types. Generated. | |
+| `baked/web_cloud_data.res` | The shipped cumulus bake. Generated: remake it, don't edit it. | |
 
 Keep in step: that image layout (`vc2iColorSize` in the renderer, march and composite); the light array size (`intShaderLights` in the renderer, `intMaxLights` in the march); the
 depth packing (`encode_depth()` in the march, `decode_depth()` in the composite, and
@@ -72,7 +73,7 @@ and the `GasStyle` order with `intStyle` in the shader.
   types and styles. Also has `--capture`.
 - `demo/DemoShell.gd` is in every demo scene: the loading screen until the scene is finished, and the
   F1 / F2 / F3 bar. New demos are listed at the top of it.
-- `tools/bake_clouds.gd` bakes without a display and overwrites the shipped bake. It takes a seed only;
+- `tools/bake_clouds.gd` bakes without a display and overwrites the shipped bake. It takes a seed, or a cloud type and a seed;
   the other generation settings are the defaults in `WebCloudData.gd`. `front <seed> <file name>` bakes
   a dust wall instead.
 - There are no automated tests. `--capture` saves pictures and prints image differences to read.
@@ -92,7 +93,9 @@ Names carry a type prefix (`flt`, `int`, `bol`, `vc3`, `nod`, `res`); keep to th
 - **Gas look:** `shade()` in `web_gas.gdshader`. **How it spreads:** `_spread()` in `WebGasField.gd`.
 - **Cloud amount, height, towers, tile size:** the settings in `WebCloudData.gd`, then bake again.
   Changing them on data that is already baked does nothing until it is rebaked.
-- **Cloud shapes themselves:** `_scatter_and_splat()` and `_add_deck()` in `WebCloudBaker.gd`.
+- **Cloud shapes themselves:** `_scatter_and_splat()` and `_add_deck()` (cumulus), `_lay_sheet()`
+  (stratocumulus) and `_lay_puff_rows()` (altocumulus) in `WebCloudBaker.gd`. **A new type:** add it to
+  `CloudType` and `make()` in `WebCloudData.gd`, then to `bake()`.
 - **Look (density, wisps, haze):** the Look settings on the renderer, then `cloud_density()` in the march.
 - **Anime style:** `anime_shade()` and the `bolAnime` branch in the march; outlines are `ink_at()` in the
   composite. **Other styles:** where `intStyle` is read in the renderer.

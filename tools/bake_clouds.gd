@@ -2,6 +2,9 @@ extends SceneTree
 ## Offline bake: godot --headless --path <project> --script res://tools/bake_clouds.gd -- [seed]
 ## Writes res://web_clouds/baked/web_cloud_data.res
 ##
+## Other cloud types: ... -- stratocumulus [seed]   or   ... -- altocumulus [seed]
+## Writes res://web_clouds/baked/web_cloud_<type>.res
+##
 ## Storm fronts: ... -- front <seed> [output name]
 ## Writes res://web_clouds/baked/<output name>.res (default web_cloud_front)
 
@@ -16,12 +19,16 @@ func _run() -> void:
 		quit()
 		return
 	var resData := WebCloudData.new()
-	if strArgArray.size() > 0:
+	var strPath := "res://web_clouds/baked/web_cloud_data.res"
+	var intType := WebCloudData.CloudType.keys().find(strArgArray[0].to_upper()) if strArgArray.size() > 0 else -1
+	if intType > 0:
+		resData = WebCloudData.make(intType, int(strArgArray[1]) if strArgArray.size() > 1 else 1)
+		strPath = "res://web_clouds/baked/web_cloud_%s.res" % strArgArray[0].to_lower()
+	elif strArgArray.size() > 0:
 		resData.intSeed = int(strArgArray[0])
 	var resBaker := WebCloudBaker.new(null, 0)
 	await resBaker.bake(resData)
 	_report(resData)
-	var strPath := "res://web_clouds/baked/web_cloud_data.res"
 	var intError := ResourceSaver.save(resData, strPath, ResourceSaver.FLAG_COMPRESS)
 	print("[WebClouds] Saved %s (error %d)" % [strPath, intError])
 	quit()

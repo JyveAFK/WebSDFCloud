@@ -10,6 +10,13 @@ extends Resource
 ## Everything is plain bytes so the resource saves, loads and exports to the web
 ## without needing Texture3D serialisation. Textures are rebuilt on load.
 
+## CUMULUS: separate heaps and towers. STRATOCUMULUS: a low, lumpy sheet with
+## gaps. ALTOCUMULUS: a high, thin field of small puffs in rows.
+enum CloudType { CUMULUS, STRATOCUMULUS, ALTOCUMULUS }
+
+## Kind of clouds to bake. Heights and sizes below must suit it: use make()
+## to get a set that does.
+@export var intType: CloudType = CloudType.CUMULUS
 ## Random seed for the cloud layout; change it and re-bake for a different sky.
 @export var intSeed: int = 1
 
@@ -52,6 +59,16 @@ extends Resource
 ## R8 signed distance to the visual surface (CPU only, same layout and range).
 @export var intVisualSdfByteArray: PackedByteArray
 
+@export_group("Drawing")
+## The renderer multiplies its detail scale and its step length by these:
+## small, thin clouds need finer detail and shorter steps.
+@export var fltDetailFactor: float = 1.0
+@export var fltStepFactor: float = 1.0
+## Size of the lumps against ordinary cumulus, for shading them.
+@export var fltShadeScale: float = 1.0
+## And how much detail eats into the shape, for clouds made of small lumps.
+@export var fltErosionFactor: float = 1.0
+
 @export_group("Detail noise")
 ## Voxels along each side of the two detail noise cubes.
 @export var intDetailSize: int = 64
@@ -63,6 +80,43 @@ extends Resource
 var resShapeTexture: ImageTexture3D
 var resDetailLowTexture: ImageTexture3D
 var resDetailHighTexture: ImageTexture3D
+
+
+## New, unbaked data with settings that suit a type of cloud.
+static func make(intCloudType: CloudType, intNewSeed: int = 1) -> WebCloudData:
+	var resData := WebCloudData.new()
+	resData.intType = intCloudType
+	resData.intSeed = intNewSeed
+	match intCloudType:
+		CloudType.STRATOCUMULUS:
+			resData.fltCoverage = 0.8
+			resData.fltTileSize = 16000.0
+			resData.fltCloudBottom = 700.0
+			resData.fltCloudTop = 2000.0
+			resData.intSizeY = 32
+			resData.fltCumulusBase = 860.0
+			resData.fltCumulusBaseVariation = 160.0
+			resData.fltSdfRange = 1500.0
+			resData.fltDetailFactor = 1.7
+			resData.fltStepFactor = 0.65
+			resData.fltErosionFactor = 0.9
+			resData.fltShadeScale = 0.45
+		CloudType.ALTOCUMULUS:
+			resData.fltCoverage = 0.68
+			resData.fltTileSize = 10000.0
+			resData.fltCloudBottom = 4200.0
+			resData.fltCloudTop = 4900.0
+			resData.intSizeX = 160
+			resData.intSizeZ = 160
+			resData.intSizeY = 16
+			resData.fltCumulusBase = 4420.0
+			resData.fltCumulusBaseVariation = 40.0
+			resData.fltSdfRange = 1000.0
+			resData.fltDetailFactor = 3.2
+			resData.fltStepFactor = 0.4
+			resData.fltErosionFactor = 0.95
+			resData.fltShadeScale = 0.25
+	return resData
 
 
 func is_baked() -> bool:
