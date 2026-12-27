@@ -79,6 +79,19 @@ Far from the origin, float precision falls off. The clouds handle a floating ori
 
 Either way, the clouds and the frame-to-frame blending carry on without a seam. Shifting by 123 km x 99 km in the test changed the image no more than one frame to the next does. The shift is stored in `vc3WorldOffset` (local position + offset = absolute cloud position). Inside the shader it is wrapped to one cloud tile and one noise period, so precision never degrades however far you travel. `get_cloud_distance()` and `get_cloud_density()` take scene positions and add the offset for you.
 
+### A sky that never repeats
+
+The baked clouds are one 20 km tile that comes round again and again. Turn on `bolNoRepeat` and each
+patch of sky (about 12 km) uses it with its own random shift, turn and mirroring, blended along wavy
+borders. It needs no extra memory or baking and works with the floating origin and all gameplay queries.
+
+It is off by default because it is slower: about 55% more time per frame in software rendering, which
+does the border work for every pixel. A graphics card should skip most of it (about a fifth of the sky
+lies near a border), but that has not been measured. Press **L** in the demo to compare on yours.
+
+Switching it moves the clouds. If you place things by cloud, ask the renderer (`get_cloud_distance()`),
+not the `WebCloudData` resource, which only knows the plain tile.
+
 ### Styles
 
 `intStyle` on the renderer changes how clouds are drawn; it can be switched while running (**Y** in the demos).
@@ -215,6 +228,7 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 | O | Cloud shadows on/off (the green test deck sits below the clouds) |
 | T | Temporal blending on/off |
 | Y | Style: anime, fluffy, dusty (also in the dust storm demo) |
+| L | Repeating sky / sky that never repeats |
 | P | Freighter that ploughs through the clouds on/off |
 | X | Blast at the crosshair (all demos). In the gas demo, **3** sends a van through |
 | Z | Soft / hard mesh depth |
@@ -237,7 +251,6 @@ The grey "ladder" ships are placed 60 m in front of the cloud, then 30, 90 and 2
 ## Known limits / next steps
 
 * **Storm front and fog lights are only tested in Compatibility** (desktop and a web export), not Forward+ or Mobile. In software rendering the wall added about 60% to a frame and the storm demo's lights another 15 to 25%.
-* **One 20 km tile repeated.** Fine for a prototype; the 3x3 streamed cells from your other cloud projects would remove the repetition (bake one shape volume per cell and pick the texture per ray segment, or atlas them).
 * **Depth is per low-res pixel.** At mesh silhouettes the 4-tap composite keeps halos small but not zero. The default scale is now 0.75 for tighter edges; 0.5 is about 2.2x cheaper if you need the speed.
 * **Your PaintedClouds points** can feed this baker directly: `_scatter_and_splat` only needs a list of spheres (centre, radius, base height).
 

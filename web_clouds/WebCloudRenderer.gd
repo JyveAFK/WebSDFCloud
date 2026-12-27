@@ -112,6 +112,14 @@ enum CloudStyle { ANIME, FLUFFY, DUSTY }
 @export var bolDebugSteps: bool = false
 
 @export_group("Look")
+## Never repeat the sky. Off = the same clouds come round every tile (20 km);
+## on = each patch of sky has its own arrangement. Slower, so check your frame
+## rate. Switching it moves the clouds, so choose before placing things.
+@export var bolNoRepeat: bool = false:
+	set(value):
+		if value != bolNoRepeat:
+			bolNoRepeat = value
+			reset_history()
 ## How the clouds (and the dust wall) are drawn. FLUFFY = soft and realistic,
 ## ANIME = solid puffs in three flat tones, DUSTY = thin, hazy and tinted.
 @export var intStyle: CloudStyle = CloudStyle.FLUFFY:
@@ -477,13 +485,13 @@ func _process(fltDelta: float) -> void:
 	_resCompositeMaterial.set_shader_parameter("vc3InkColor", Vector3(colInk.r, colInk.g, colInk.b) * lerpf(0.25, 1.0, _fltDaylight))
 	_set_shadow_uniforms(nodFront)
 	_set_composite_view_uniforms(dicView)
-	_update_fade(fltDelta)
-	# Smoothstep easing: starts and ends gently.
-	_resCompositeMaterial.set_shader_parameter("fltCloudOpacity", fltOpacity * fltOpacity * (3.0 - 2.0 * fltOpacity))
-
+	# Before _update_fade(): it sends signals, and what they call may reset this.
 	_matPrevViewProj = matViewProj
 	_vc3PrevCamPos = trnCam.origin
 	_bolHistoryValid = true
+	_update_fade(fltDelta)
+	# Smoothstep easing: starts and ends gently.
+	_resCompositeMaterial.set_shader_parameter("fltCloudOpacity", fltOpacity * fltOpacity * (3.0 - 2.0 * fltOpacity))
 	_intFrame += 1
 
 
@@ -517,6 +525,9 @@ func _set_volume_uniforms(resMaterial: ShaderMaterial) -> void:
 	resMaterial.set_shader_parameter("fltShapeSizeY", float(resCloudData.intSizeY))
 	resMaterial.set_shader_parameter("fltSdfRange", resCloudData.fltSdfRange)
 	resMaterial.set_shader_parameter("fltSdfMargin", resCloudData.get_sdf_margin())
+	resMaterial.set_shader_parameter("bolNoRepeat", bolNoRepeat)
+	if bolNoRepeat:
+		WebCloudPatches.set_uniforms(resMaterial, resCloudData, vc3WorldOffset)
 
 
 func _set_shadow_uniforms(nodFront: WebCloudFront) -> void:
@@ -774,7 +785,7 @@ func _distance_at(vc3WorldPos: Vector3, nodPusherArray: Array[WebPusher], nodFro
 		vc3WorldPos = Vector3(vc4From.x, vc4From.y, vc4From.z)
 		fltHole = vc4From.w
 	if resCloudData and bolCloudLayer:
-		fltDistance = resCloudData.get_signed_distance(vc3WorldPos + vc3WorldOffset)
+		fltDistance = WebCloudPatches.sample(resCloudData, vc3WorldPos + vc3WorldOffset).x if bolNoRepeat else resCloudData.get_signed_distance(vc3WorldPos + vc3WorldOffset)
 	if nodFront != null:
 		fltDistance = minf(fltDistance, nodFront.get_front_distance(vc3WorldPos))
 	return maxf(fltDistance, fltHole)
@@ -793,7 +804,7 @@ func _density_at(vc3WorldPos: Vector3, nodPusherArray: Array[WebPusher], nodFron
 			return 0.0
 		vc3WorldPos = Vector3(vc4From.x, vc4From.y, vc4From.z)
 	if resCloudData and bolCloudLayer:
-		fltDensity = resCloudData.get_density(vc3WorldPos + vc3WorldOffset)
+		fltDensity = WebCloudPatches.sample(resCloudData, vc3WorldPos + vc3WorldOffset).y if bolNoRepeat else resCloudData.get_density(vc3WorldPos + vc3WorldOffset)
 	if nodFront != null:
 		fltDensity = maxf(fltDensity, nodFront.get_front_density(vc3WorldPos))
 	return fltDensity

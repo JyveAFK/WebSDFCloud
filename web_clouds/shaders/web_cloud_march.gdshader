@@ -15,11 +15,11 @@
 shader_type canvas_item;
 render_mode blend_disabled, unshaded;
 
-uniform sampler3D texShape : filter_linear, repeat_enable;        // R = SDF, G = base density
 uniform sampler3D texDetailLow : filter_linear, repeat_enable;    // billows
 uniform sampler3D texDetailHigh : filter_linear, repeat_enable;   // wisps
 uniform sampler2D texHistory : filter_linear, repeat_disable;     // previous frame (same layout)
 
+#include "res://web_clouds/shaders/web_cloud_shape.gdshaderinc"
 #include "res://web_clouds/shaders/web_cloud_front.gdshaderinc"
 #include "res://web_shared/shaders/web_push.gdshaderinc"
 
@@ -46,15 +46,6 @@ uniform float fltLightReach = 0.35;             // view and light dimming by fog
 
 // Volume
 uniform bool bolCloudLayer = true;
-uniform float fltTileSize = 20000.0;
-// Slab heights in LOCAL (scene) coordinates: the script subtracts the floating-origin offset.
-uniform float fltCloudBottom = 600.0;
-uniform float fltCloudTop = 6600.0;
-// Floating-origin offset in X/Z, wrapped to one tile so it stays small and precise.
-uniform vec2 vc2ShapeOffset = vec2(0.0);
-uniform float fltShapeSizeY = 48.0;
-uniform float fltSdfRange = 2500.0;
-uniform float fltSdfMargin = 400.0;
 
 // Camera
 uniform vec3 vc3CamPos;
@@ -114,17 +105,6 @@ float ign(vec2 vc2Pixel) {
 	return fract(52.9829189 * fract(dot(vc2Pixel, vec2(0.06711056, 0.00583715))));
 }
 
-vec3 shape_uvw(vec3 vc3P) {
-	float fltV = clamp((vc3P.y - fltCloudBottom) / (fltCloudTop - fltCloudBottom), 0.5 / fltShapeSizeY, 1.0 - 0.5 / fltShapeSizeY);
-	return vec3((vc3P.x + vc2ShapeOffset.x) / fltTileSize, fltV, (vc3P.z + vc2ShapeOffset.y) / fltTileSize);
-}
-
-vec2 sample_shape(vec3 vc3P) {
-	// x = signed distance (metres), y = base density
-	vec2 vc2Raw = texture(texShape, shape_uvw(vc3P)).rg;
-	return vec2((vc2Raw.r * 2.0 - 1.0) * fltSdfRange, vc2Raw.g);
-}
-
 float remap01(float fltV, float fltLo, float fltHi) {
 	return clamp((fltV - fltLo) / max(fltHi - fltLo, 1e-4), 0.0, 1.0);
 }
@@ -173,8 +153,7 @@ float light_extinction(vec3 vc3Q) {
 		fltEdge = objPush.fltEdge;
 	}
 	if (bolCloudLayer && vc3Q.y < fltCloudTop && vc3Q.y > fltCloudBottom) {
-		vec2 vc2S = sample_shape(vc3Q);
-		fltSigma += cloud_density(vc3Q, vc2S.y * fltEdge, 1e9, false) * fltExtinction;
+		fltSigma += cloud_density(vc3Q, sample_shape(vc3Q).y * fltEdge, 1e9, false) * fltExtinction;
 	}
 	if (bolFront) {
 		vec3 vc3Local = (matFrontInv * vec4(vc3Q, 1.0)).xyz;

@@ -5,7 +5,7 @@ extends Node3D
 ## Keys: 1/2/3 quality, Y style (anime, fluffy, dusty), R resolution scale, T temporal on/off, Z soft/hard depth,
 ## V escort ship on/off, F debug view, K SDF skipping on/off, O cloud shadows, arrows = sun,
 ## H hide HUD, G next viewpoint, P freighter on/off (it ploughs through the clouds),
-## X blast at the crosshair.
+## X blast at the crosshair, L repeating sky on/off.
 ## Run with `-- --capture=<dir>` to save a set of screenshots and quit.
 
 @onready var nodCamera: Camera3D = $FlyCamera
@@ -255,6 +255,11 @@ func _unhandled_input(objEvent: InputEvent) -> void:
 			nodClouds.bolCloudShadows = not nodClouds.bolCloudShadows
 		KEY_Y:
 			nodClouds.intStyle = ((nodClouds.intStyle + 1) % 3) as WebCloudRenderer.CloudStyle
+		KEY_L:
+			nodClouds.bolNoRepeat = not nodClouds.bolNoRepeat
+			# The clouds are elsewhere now: rise out if one landed on the camera.
+			while nodClouds.get_cloud_distance(nodCamera.global_position) < 150.0 and nodCamera.global_position.y < 9000.0:
+				nodCamera.global_position.y += 100.0
 		KEY_K:
 			nodClouds.bolUseSdf = not nodClouds.bolUseSdf
 		KEY_G:
@@ -325,8 +330,8 @@ func _update_hud() -> void:
 		"WebClouds   %d fps (%.1f ms)   %s" % [Engine.get_frames_per_second(), fltFrameMsec, RenderingServer.get_video_adapter_name()],
 		"Cloud pass %dx%d (scale %.2f)   quality %s, %d steps   SDF skipping %s   temporal %s   depth %s" % [nodClouds.vc2iCloudSize.x, nodClouds.vc2iCloudSize.y, nodClouds.fltResolutionScale, WebCloudRenderer.Quality.keys()[nodClouds.intQuality], nodClouds.intMaxSteps, "on" if nodClouds.bolUseSdf else "OFF", "on" if nodClouds.bolTemporal else "off", "soft" if nodClouds.bolSoftDepth else "hard"],
 		"Altitude %.0f m   %s (distance %.0f m, density %.2f)   sight to freighter %d%%   speed %.0f m/s   debug %s" % [vc3Cam.y, strWhere, fltDist, nodClouds.get_cloud_density(vc3Cam), roundi(WebSight.get_visibility(self, vc3Cam, nodFreighter.global_position) * 100.0) if nodFreighter else 0, nodCamera.fltSpeed, strDebug],
-		"Cloud shadows %s   floating origin %s, world offset (%.0f, %.0f, %.0f)" % ["on" if nodClouds.bolCloudShadows else "off", "auto" if nodClouds.bolAutoFloatingOrigin else "off", nodClouds.vc3WorldOffset.x, nodClouds.vc3WorldOffset.y, nodClouds.vc3WorldOffset.z],
-		"Click/RMB look  WASD QE move  Shift fast  Wheel speed  1/2/3 quality  R res  K SDF  O shadows\nY style  T temporal  Z depth  V escort  P freighter  X blast  F debug  G viewpoint  Arrows sun  H hide",
+		"Cloud shadows %s   sky %s   floating origin %s, world offset (%.0f, %.0f, %.0f)" % ["on" if nodClouds.bolCloudShadows else "off", "never repeats" if nodClouds.bolNoRepeat else "repeats every %.0f km" % (nodClouds.resCloudData.fltTileSize / 1000.0), "auto" if nodClouds.bolAutoFloatingOrigin else "off", nodClouds.vc3WorldOffset.x, nodClouds.vc3WorldOffset.y, nodClouds.vc3WorldOffset.z],
+		"Click/RMB look  WASD QE move  Shift fast  Wheel speed  1/2/3 quality  R res  K SDF  O shadows\nY style  L repeat  T temporal  Z depth  V escort  P freighter  X blast  F debug  G viewpoint  Arrows sun  H hide",
 	])
 
 
