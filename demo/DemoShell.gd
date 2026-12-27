@@ -2,14 +2,31 @@ extends CanvasLayer
 ## Shared by every demo scene: a loading screen until the clouds are finished,
 ## and a bar at the bottom for changing demo (F1, F2, ... or click). Both are larger on touch screens.
 ##
-## To add a demo: list it in dicSceneArray, then put a CanvasLayer with this
+## To add a demo: list it in dicSceneArray ("touch" = its buttons on phones, each
+## with the key it stands for), then put a CanvasLayer with this
 ## script in its scene, with nodClouds set (and nodFront, if it has one), or
 ## nodGas for a scene with gas and no clouds.
 
 const dicSceneArray: Array[Dictionary] = [
-	{"name": "Clouds", "path": "res://demo/web_cloud_demo.tscn"},
-	{"name": "Dust storm", "path": "res://demo/web_cloud_storm_demo.tscn"},
-	{"name": "Tear gas", "path": "res://demo/web_gas_demo.tscn"},
+	{"name": "Clouds", "path": "res://demo/web_cloud_demo.tscn", "touch": [
+		["Blast", KEY_X], ["Next view", KEY_G],
+		["Style", KEY_Y], ["Cloud type", KEY_C],
+		["Freighter", KEY_P], ["Shadows", KEY_O],
+		["Repeat", KEY_L], ["Quality", [KEY_1, KEY_2, KEY_3]],
+	]},
+	{"name": "Dust storm", "path": "res://demo/web_cloud_storm_demo.tscn", "touch": [
+		["Blast", KEY_X], ["Next view", KEY_G],
+		["Style", KEY_Y], ["Lightning", KEY_L],
+		["Stop / go", KEY_SPACE], ["Morph", KEY_M],
+		["Send back", KEY_R], ["Night", KEY_N],
+	]},
+	{"name": "Tear gas", "path": "res://demo/web_gas_demo.tscn", "touch": [
+		["Canister", KEY_1], ["Volley", KEY_2],
+		["Blast", KEY_X], ["Van", KEY_3],
+		["Type", KEY_T], ["Style", KEY_Y],
+		["Next view", KEY_G], ["Night", KEY_N],
+		["Clear", KEY_C],
+	]},
 ]
 ## The boot splash in the project settings uses the same picture, colour and
 ## fit, so the start-up splash and this screen look like one.
@@ -24,6 +41,9 @@ const fltTimeoutSeconds := 30.0
 ## On phones and tablets, the height of a button as a share of the screen's
 ## shorter side: about 48 points on a phone, enough for a fingertip.
 const fltTouchShare := 0.125
+## Phone screens have far more pixels than a phone can fill with clouds. Draw the
+## 3D view with at most this many on the shorter side; text stays sharp.
+const fltTouchPixels := 640.0
 
 @export var nodClouds: WebCloudRenderer
 @export var nodFront: WebCloudFront
@@ -37,6 +57,8 @@ var nodBar: HBoxContainer
 var nodDemoLabel: Label
 var nodButtonArray: Array[Button] = []
 var bolTouch: bool = false
+var nodTouch: TouchControls
+var fltFullScale: float = 0.75
 var bolLoading: bool = true
 var bolChanging: bool = false
 var intFramesDone: int = 0
@@ -52,7 +74,7 @@ func _ready() -> void:
 			queue_free()
 			return
 	layer = 50
-	bolTouch = _is_touch_device()
+	bolTouch = TouchControls.is_touch_device()
 	_build_bar()
 	_build_loading()
 	# Nobody can see the clouds fade in, so have them finished straight away.
@@ -63,18 +85,31 @@ func _ready() -> void:
 	if nodFront != null:
 		nodFront.bake_progress.connect(_on_front_progress)
 	if bolTouch:
+		_build_touch()
 		get_viewport().size_changed.connect(_fit_to_touch)
 		_fit_to_touch()
 
 
-## Phones and tablets, as an app or in a browser. (An iPad's browser says it is
-## a Mac, but Macs have no touch screen.) "-- --touch" tries it on a computer.
-func _is_touch_device() -> bool:
-	if OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios"):
-		return true
-	if OS.has_feature("web_macos") and DisplayServer.is_touchscreen_available():
-		return true
-	return OS.get_cmdline_user_args().has("--touch")
+func _build_touch() -> void:
+	nodTouch = TouchControls.new()
+	nodTouch.nodCamera = get_viewport().get_camera_3d()
+	for intIndex in dicSceneArray.size():
+		if _is_current(intIndex):
+			nodTouch.varActionArray = dicSceneArray[intIndex]["touch"]
+	add_child(nodTouch)
+	move_child(nodTouch, 0)  # under the loading screen
+	if nodClouds != null:
+		fltFullScale = nodClouds.fltResolutionScale
+	# Blasts and canisters go to the middle of the view: mark it everywhere.
+	if owner.get_node_or_null("Hud/Crosshair") == null:
+		var nodCross := _add_label(nodTouch, "+", 14)
+		nodCross.name = "Crosshair"
+		nodCross.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+		nodCross.add_theme_constant_override("outline_size", 4)
+		nodCross.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		nodCross.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+		nodCross.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		nodCross.grow_vertical = Control.GROW_DIRECTION_BOTH
 
 
 ## Sizes are in real pixels, which are tiny on a phone: go by the screen instead.
@@ -100,6 +135,19 @@ func _fit_to_touch() -> void:
 	nodBar.add_theme_constant_override("separation", roundi(fltGap))
 	nodBar.reset_size()
 	nodBar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, roundi(fltMargin))
+	nodTouch.fltBarHeight = fltHeight + fltMargin * 0.6
+	nodTouch.fit(vc2Screen)
+	var fltSharp := minf(fltTouchPixels / fltShort, 1.0)
+	get_viewport().scaling_3d_scale = fltSharp
+	if nodClouds != null:
+		nodClouds.fltResolutionScale = fltFullScale * fltSharp
+	# The text at the top: readable, and folded to fit.
+	var nodHud := owner.get_node_or_null("Hud/HudLabel") as Label
+	if nodHud != null:
+		nodHud.add_theme_font_size_override("font_size", roundi(fltShort * 0.03))
+		nodHud.autowrap_mode = TextServer.AUTOWRAP_WORD
+		nodHud.position = Vector2(fltMargin, fltMargin * 0.6)
+		nodHud.size = Vector2(vc2Screen.x - fltMargin * 2.0, 0.0)
 	# The loading screen's words and bar.
 	nodTitle.add_theme_font_size_override("font_size", roundi(fltShort * 0.05))
 	nodStage.add_theme_font_size_override("font_size", roundi(fltShort * 0.035))
@@ -179,6 +227,8 @@ func _unhandled_input(objEvent: InputEvent) -> void:
 		_change_to(intIndex)
 	elif objEvent.keycode == KEY_H and nodBar != null:
 		nodBar.visible = not nodBar.visible
+		if nodTouch != null:
+			nodTouch.visible = nodBar.visible
 
 
 func _change_to(intIndex: int) -> void:

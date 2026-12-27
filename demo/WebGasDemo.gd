@@ -220,7 +220,7 @@ func _process(_fltDelta: float) -> void:
 		"WebGas   %d fps   %d of %d releases" % [Engine.get_frames_per_second(), nodField.get_release_count(), WebGasField.intMaxReleases],
 		"Type: %s   Style: %s" % [WebGasField.GasType.keys()[nodField.intType].capitalize(), WebGasField.GasStyle.keys()[nodField.intStyle].capitalize()],
 		"Camera is %s   view along the street %d%%" % ["IN GAS" if nodField.is_in_gas(vc3Cam) else "in clear air", roundi(WebSight.get_visibility(self, vc3Cam, Vector3(0, 1.6, -8)) * 100.0)],
-		"1 one canister at the crosshair  2 launcher volley  3 van  X blast  C clear\nT type  Y style  N night  G viewpoint  H hide  Click look  WASD QE fly  Shift fast",
+		"" if TouchControls.is_touch_device() else "1 one canister at the crosshair  2 launcher volley  3 van  X blast  C clear\nT type  Y style  N night  G viewpoint  H hide  Click look  WASD QE fly  Shift fast",
 	])
 
 

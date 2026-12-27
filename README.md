@@ -12,6 +12,11 @@ Open the project and run it. There are two demos:
 | **F2** | Dust storm | `demo/web_cloud_storm_demo.tscn` |
 | **F3** | Tear gas in a street | `demo/web_gas_demo.tscn` |
 
+**On a phone or tablet:** the thumb stick flies (pull well past its rim to go fast), **Up** and **Down**
+climb and sink, and dragging anywhere else looks around. Buttons on the right do what the keys do, aimed
+at the cross in the middle. On sharp screens the 3D view is drawn at a lower resolution
+(`fltTouchPixels` in `demo/DemoShell.gd`). Run with `-- --touch` to see this on a computer.
+
 Press the key, or click its name at the bottom left (**H** hides it with the rest of the text). Each demo shows a "please wait" screen until its clouds are finished (the picture is `demo/loading_screen.png`, also used as the start-up splash); `demo/DemoShell.gd` is a working example of that for your own game.
 
 ## How it works
