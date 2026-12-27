@@ -3,7 +3,7 @@ extends Node3D
 ## lights glowing inside the dust.
 ##
 ## Keys: Space start / stop the wall, + / - its speed, M morph to another
-## shape, B bake a brand new shape and morph to it, L lightning, N day / night,
+## shape, B bake a brand new shape and morph to it, L lightning, X blast in the wall, N day / night,
 ## R send the wall back, G next viewpoint, H hide HUD. Fly with WASD, Q / E.
 ## Run with `-- --capture=<dir>` to save screenshots and quit.
 
@@ -196,6 +196,13 @@ func _unhandled_input(objEvent: InputEvent) -> void:
 		KEY_B:
 			intNextSeed += 1
 			nodFront.bake_and_morph(intNextSeed, 12.0)
+		KEY_X:
+			# On the face of the wall, where the camera is looking.
+			var vc3Look := -nodCamera.global_transform.basis.z
+			var fltT := 100.0
+			while fltT < 9000.0 and nodClouds.get_cloud_distance(nodCamera.global_position + vc3Look * fltT) > 0.0:
+				fltT += 40.0
+			WebPusher.explode(self, nodCamera.global_position + vc3Look * (fltT + 100.0), 450.0, 9.0)
 		KEY_L:
 			_strike()
 		KEY_N:
@@ -224,7 +231,7 @@ func _process(fltDelta: float) -> void:
 	nodHud.text = "\n".join([
 		"WebClouds storm   %d fps   cloud pass %dx%d" % [Engine.get_frames_per_second(), nodClouds.vc2iCloudSize.x, nodClouds.vc2iCloudSize.y],
 		"Wall %s at %.0f m/s   dust %.0f m from camera   engulfed %.0f%%   morph %.0f%%   %s" % ["moving" if nodFront.bolMoving else "stopped", nodFront.fltSpeed, nodClouds.get_cloud_distance(nodCamera.global_position), nodFront.fltEngulfed * 100.0, nodFront.fltMorph * 100.0, strBakeText],
-		"Space start/stop  +/- speed  M morph  B new shape  L lightning  N night  Y style  R send back  G viewpoint  H hide  Click look  WASD QE fly  Shift fast",
+		"Space start/stop  +/- speed  M morph  B new shape  L lightning  X blast  N night\nY style  R send back  G viewpoint  H hide  Click look  WASD QE fly  Shift fast",
 	])
 
 

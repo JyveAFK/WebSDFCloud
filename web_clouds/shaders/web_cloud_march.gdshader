@@ -21,6 +21,7 @@ uniform sampler3D texDetailHigh : filter_linear, repeat_enable;   // wisps
 uniform sampler2D texHistory : filter_linear, repeat_disable;     // previous frame (same layout)
 
 #include "res://web_clouds/shaders/web_cloud_front.gdshaderinc"
+#include "res://web_shared/shaders/web_push.gdshaderinc"
 
 // Dust front look (its volume is in the include)
 uniform float fltFrontSdfMargin = 200.0;
@@ -165,14 +166,20 @@ float front_density(vec3 vc3Local, float fltBase, float fltDist, bool bolWisps) 
 // Extinction per metre at a point, both volumes, no wisps (for light rays).
 float light_extinction(vec3 vc3Q) {
 	float fltSigma = 0.0;
+	float fltEdge = 1.0;
+	if (intPusherCount > 0) {
+		Push objPush = push_at(vc3Q);
+		vc3Q = objPush.vc3From;
+		fltEdge = objPush.fltEdge;
+	}
 	if (bolCloudLayer && vc3Q.y < fltCloudTop && vc3Q.y > fltCloudBottom) {
 		vec2 vc2S = sample_shape(vc3Q);
-		fltSigma += cloud_density(vc3Q, vc2S.y, 1e9, false) * fltExtinction;
+		fltSigma += cloud_density(vc3Q, vc2S.y * fltEdge, 1e9, false) * fltExtinction;
 	}
 	if (bolFront) {
 		vec3 vc3Local = (matFrontInv * vec4(vc3Q, 1.0)).xyz;
 		if (inside_front(vc3Local)) {
-			fltSigma += front_density(vc3Local, sample_front(vc3Local).y, 1e9, false) * fltFrontExtinction;
+			fltSigma += front_density(vc3Local, sample_front(vc3Local).y * fltEdge, 1e9, false) * fltFrontExtinction;
 		}
 	}
 	return fltSigma;
@@ -215,14 +222,20 @@ float light_transmit(vec3 vc3P, vec3 vc3ToLight) {
 // x = density, y = 1 where it is dust.
 vec2 puff_density(vec3 vc3P) {
 	float fltCloud = 0.0;
+	float fltEdge = 1.0;
+	if (intPusherCount > 0) {
+		Push objPush = push_at(vc3P);
+		vc3P = objPush.vc3From;
+		fltEdge = objPush.fltEdge;
+	}
 	if (bolCloudLayer && vc3P.y < fltCloudTop && vc3P.y > fltCloudBottom) {
-		fltCloud = cloud_density(vc3P, sample_shape(vc3P).y, 1e9, false);
+		fltCloud = cloud_density(vc3P, sample_shape(vc3P).y * fltEdge, 1e9, false);
 	}
 	float fltDust = 0.0;
 	if (bolFront) {
 		vec3 vc3Local = (matFrontInv * vec4(vc3P, 1.0)).xyz;
 		if (inside_front(vc3Local)) {
-			fltDust = front_density(vc3Local, sample_front(vc3Local).y, 1e9, false);
+			fltDust = front_density(vc3Local, sample_front(vc3Local).y * fltEdge, 1e9, false);
 		}
 	}
 	return vec2(max(fltCloud, fltDust), step(fltCloud, fltDust));
@@ -346,6 +359,7 @@ void fragment() {
 	int intStepsTaken = 0;
 	float fltViewOptical = 0.0;
 	float fltLastT = fltT;
+	float fltPushChange = 0.0;
 	bool bolDustHalf = false;  // the half-opaque point is mostly dust, so it moves
 
 	// Lights this ray passes: closest approach along the ray and distance there.
@@ -386,13 +400,24 @@ void fragment() {
 			intStepsTaken = intI + 1;
 			vec3 vc3P = vc3Ro + vc3Rd * fltT;
 			float fltStep = fltStepBase * (1.0 + fltT * fltStepGrowth);
+			// What is here now, once ships and blasts have pushed things about.
+			vec3 vc3From = vc3P;
+			Push objPush;
+			if (intPusherCount > 0) {
+				objPush = push_at(vc3P);
+				vc3From = objPush.vc3From;
+				fltPushChange = max(fltPushChange, objPush.fltChange);
+			}
 			// Each volume says how far this ray can safely jump; take the least.
 			float fltSkip = 1e9;
 			vec2 vc2S = vec2(1e9, 0.0);
 			if (fltT < vc2Layer.x) {
 				fltSkip = vc2Layer.x - fltT + fltJitter * fltStep;
 			} else if (fltT < vc2Layer.y) {
-				vc2S = sample_shape(vc3P);
+				vc2S = sample_shape(vc3From);
+				if (intPusherCount > 0) {
+					vc2S = vec2(push_distance(vc2S.x, objPush), vc2S.y * objPush.fltEdge);
+				}
 				fltSkip = vc2S.x - fltSdfMargin;
 			}
 			vec3 vc3Local = vec3(0.0);
@@ -402,7 +427,13 @@ void fragment() {
 					fltSkip = min(fltSkip, vc2Front.x - fltT + fltJitter * fltStep);
 				} else if (fltT < vc2Front.y) {
 					vc3Local = vc3FrontRo + vc3FrontRd * fltT;
-					vc3F = sample_front(vc3Local);
+					if (intPusherCount > 0) {
+						vc3Local = (matFrontInv * vec4(vc3From, 1.0)).xyz;
+						vc3F = sample_front(vc3Local);
+						vc3F = vec3(push_distance(vc3F.x, objPush), vc3F.y * objPush.fltEdge, vc3F.z);
+					} else {
+						vc3F = sample_front(vc3Local);
+					}
 					float fltDustSkip = vc3F.x - fltFrontSdfMargin;
 					if (fltDustSkip > 0.0) {
 						// Jumps end on the same distance contour for every ray, which
@@ -421,7 +452,7 @@ void fragment() {
 			}
 			if (bolAnime) {
 				// As puff_density(), from the shapes sampled above.
-				float fltCloudPuff = cloud_density(vc3P, vc2S.y, 1e9, false);
+				float fltCloudPuff = cloud_density(vc3From, vc2S.y, 1e9, false);
 				float fltDustPuff = bolFront ? front_density(vc3Local, vc3F.y, 1e9, false) : 0.0;
 				vec2 vc2Puff = vec2(max(fltCloudPuff, fltDustPuff), step(fltCloudPuff, fltDustPuff));
 				if (vc2Puff.x < fltAnimeDensity) {
@@ -448,7 +479,7 @@ void fragment() {
 				}
 				break;
 			}
-			float fltLayerSigma = cloud_density(vc3P, vc2S.y, fltT, !bolDepthHalf) * fltExtinction;
+			float fltLayerSigma = cloud_density(vc3From, vc2S.y, fltT, !bolDepthHalf) * fltExtinction;
 			float fltDustSigma = bolFront ? front_density(vc3Local, vc3F.y, fltT, !bolDepthHalf) * fltFrontExtinction : 0.0;
 			float fltSigma = fltLayerSigma + fltDustSigma;
 			if (fltSigma > 0.00003) {
@@ -562,6 +593,8 @@ void fragment() {
 				}
 				// A light that just flashed (or went out) must not smear over frames.
 				fltBlend *= 1.0 - fltLightChange;
+				// Nor may cloud that is being pushed about.
+				fltBlend *= 1.0 - 0.45 * fltPushChange;
 				vc4Current = mix(vc4Current, vc4History, fltBlend);
 			}
 		}

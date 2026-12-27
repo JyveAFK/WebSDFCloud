@@ -37,6 +37,16 @@ depth packing (`encode_depth()` in the march, `decode_depth()` in the composite,
 `fltDepthEncodeMax` in both), and the `R` = distance, `G` = density layout shared by the data, the
 baker and both shaders.
 
+## `web_shared/` (needed by both `web_clouds/` and `web_gas/`)
+
+| File | What it does | Connects to |
+| --- | --- | --- |
+| `WebPusher.gd` | Ships and blasts that shove clouds and gas aside: wake, `explode()`, picking the 8 that matter, `look_up()` for CPU queries. | Found through a group by the renderer and the gas field |
+| `WebSight.gd` | Line of sight through clouds, dust and gas together. | Calls `get_visibility()` on everything in its group |
+| `shaders/web_push.gdshaderinc` | `push_at()`: where the cloud or gas at a point came from. | Included by the march, shadow and gas shaders |
+
+Keep in step: `push_at()` and `look_up()`, and the three constants at the top of both files.
+
 ## `web_gas/` (tear gas and smoke; does not need `web_clouds/`)
 
 | File | What it does | Connects to |
@@ -67,7 +77,7 @@ and the `GasStyle` order with `intStyle` in the shader.
 
 ## Using it in another project
 
-Copy `web_clouds/` to the same path (shaders are loaded by full `res://` path), add a `Node` with
+Copy `web_clouds/` and `web_shared/` to the same paths (shaders are loaded by full `res://` path), add a `Node` with
 `WebCloudRenderer.gd`, and give it the baked data. The README has the steps, the loading screen example
 and how to join an existing floating origin (`shift_origin()`). Nothing in `demo/` is needed.
 [SolarPunkGlider](https://github.com/JyveAFK/SolarPunkGlider)'s loading cover looks for this node and
