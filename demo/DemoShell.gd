@@ -1,6 +1,6 @@
 extends CanvasLayer
 ## Shared by every demo scene: a loading screen until the clouds are finished,
-## and a bar at the bottom for changing demo (F1, F2, ... or click).
+## and a bar at the bottom for changing demo (F1, F2, ... or click). Both are larger on touch screens.
 ##
 ## To add a demo: list it in dicSceneArray, then put a CanvasLayer with this
 ## script in its scene, with nodClouds set (and nodFront, if it has one), or
@@ -21,6 +21,9 @@ const intExtraFrames := 10
 const fltRevealSeconds := 0.6
 ## Give up waiting this long after the data is ready, in case nothing is drawing.
 const fltTimeoutSeconds := 30.0
+## On phones and tablets, the height of a button as a share of the screen's
+## shorter side: about 48 points on a phone, enough for a fingertip.
+const fltTouchShare := 0.125
 
 @export var nodClouds: WebCloudRenderer
 @export var nodFront: WebCloudFront
@@ -30,7 +33,10 @@ var nodLoading: Control
 var nodTitle: Label
 var nodStage: Label
 var nodProgress: ProgressBar
-var nodBar: Control
+var nodBar: HBoxContainer
+var nodDemoLabel: Label
+var nodButtonArray: Array[Button] = []
+var bolTouch: bool = false
 var bolLoading: bool = true
 var bolChanging: bool = false
 var intFramesDone: int = 0
@@ -46,6 +52,7 @@ func _ready() -> void:
 			queue_free()
 			return
 	layer = 50
+	bolTouch = _is_touch_device()
 	_build_bar()
 	_build_loading()
 	# Nobody can see the clouds fade in, so have them finished straight away.
@@ -55,6 +62,49 @@ func _ready() -> void:
 		nodGas.scan_progress.connect(_on_gas_progress)
 	if nodFront != null:
 		nodFront.bake_progress.connect(_on_front_progress)
+	if bolTouch:
+		get_viewport().size_changed.connect(_fit_to_touch)
+		_fit_to_touch()
+
+
+## Phones and tablets, as an app or in a browser. (An iPad's browser says it is
+## a Mac, but Macs have no touch screen.) "-- --touch" tries it on a computer.
+func _is_touch_device() -> bool:
+	if OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios"):
+		return true
+	if OS.has_feature("web_macos") and DisplayServer.is_touchscreen_available():
+		return true
+	return OS.get_cmdline_user_args().has("--touch")
+
+
+## Sizes are in real pixels, which are tiny on a phone: go by the screen instead.
+## Called again whenever the screen is turned.
+func _fit_to_touch() -> void:
+	var vc2Screen := get_viewport().get_visible_rect().size
+	var fltShort := minf(vc2Screen.x, vc2Screen.y)
+	var fltHeight := fltShort * fltTouchShare
+	var fltMargin := fltShort * 0.04
+	var fltGap := fltShort * 0.025
+	# Every button as wide as the longest name needs, if the screen allows.
+	var fltRoom := (vc2Screen.x - fltMargin * 2.0 - fltGap * (nodButtonArray.size() - 1)) / nodButtonArray.size()
+	var intFont := roundi(fltHeight * 0.42)
+	var fltText := 0.0
+	for nodButton in nodButtonArray:
+		fltText = maxf(fltText, nodButton.get_theme_font("font").get_string_size(nodButton.text, HORIZONTAL_ALIGNMENT_LEFT, -1, intFont).x)
+	var fltWidth := minf(fltText + fltHeight * 0.7, fltRoom)
+	if fltText > fltWidth * 0.88:
+		intFont = floori(intFont * fltWidth * 0.88 / fltText)
+	for nodButton in nodButtonArray:
+		nodButton.add_theme_font_size_override("font_size", intFont)
+		nodButton.custom_minimum_size = Vector2(fltWidth, fltHeight)
+	nodBar.add_theme_constant_override("separation", roundi(fltGap))
+	nodBar.reset_size()
+	nodBar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, roundi(fltMargin))
+	# The loading screen's words and bar.
+	nodTitle.add_theme_font_size_override("font_size", roundi(fltShort * 0.05))
+	nodStage.add_theme_font_size_override("font_size", roundi(fltShort * 0.035))
+	nodProgress.add_theme_font_size_override("font_size", roundi(fltShort * 0.035))
+	nodProgress.custom_minimum_size = Vector2(fltShort * 0.8, fltShort * 0.055)
 
 
 func _build_loading() -> void:
@@ -101,16 +151,19 @@ func _build_bar() -> void:
 	nodRow.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	add_child(nodRow)
 	nodBar = nodRow
-	_add_label(nodRow, "Demo:", 14)
+	nodDemoLabel = _add_label(nodRow, "Demo:", 14)
+	nodDemoLabel.visible = not bolTouch
 	for intIndex in dicSceneArray.size():
 		var nodButton := Button.new()
-		nodButton.text = "F%d  %s" % [intIndex + 1, dicSceneArray[intIndex]["name"]]
+		var strName: String = dicSceneArray[intIndex]["name"]
+		nodButton.text = strName if bolTouch else "F%d  %s" % [intIndex + 1, strName]  # no F keys on a phone
 		nodButton.add_theme_font_size_override("font_size", 14)
 		# No keyboard focus, or Space and the arrows would press it.
 		nodButton.focus_mode = Control.FOCUS_NONE
 		nodButton.disabled = _is_current(intIndex)
 		nodButton.pressed.connect(_change_to.bind(intIndex))
 		nodRow.add_child(nodButton)
+		nodButtonArray.append(nodButton)
 
 
 func _is_current(intIndex: int) -> bool:
