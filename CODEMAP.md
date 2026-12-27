@@ -72,7 +72,7 @@ and the `GasStyle` order with `intStyle` in the shader.
 - `demo/web_gas_demo.tscn` with `WebGasDemo.gd`: a street built in code, canisters, a launcher volley,
   types and styles. Also has `--capture`.
 - `demo/DemoShell.gd` is in every demo scene: the loading screen until the scene is finished, and the
-  F1 / F2 / F3 bar. New demos are listed at the top of it.
+  F1 / F2 / F3 bar, sized for fingers on phones and tablets. New demos are listed at the top of it.
 - `tools/bake_clouds.gd` bakes without a display and overwrites the shipped bake. It takes a seed, or a cloud type and a seed;
   the other generation settings are the defaults in `WebCloudData.gd`. `front <seed> <file name>` bakes
   a dust wall instead.
