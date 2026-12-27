@@ -349,6 +349,9 @@ func _update_hud() -> void:
 	var fltDist := nodClouds.get_cloud_distance(vc3Cam)
 	var strWhere := "inside cloud" if fltDist < 0.0 else ("cloud edge" if fltDist < 150.0 else "clear air")
 	var strDebug: String = ["off", "cloud depth", "mesh visibility", "step heatmap"][intDebugView]
+	if TouchControls.is_touch_device():
+		nodHud.text = "%d fps   %s, %s   quality %s\nshadows %s   sky %s" % [Engine.get_frames_per_second(), WebCloudData.CloudType.keys()[nodClouds.resCloudData.intType].to_lower(), WebCloudRenderer.CloudStyle.keys()[nodClouds.intStyle].to_lower(), WebCloudRenderer.Quality.keys()[nodClouds.intQuality].to_lower(), "on" if nodClouds.bolCloudShadows else "off", "never repeats" if nodClouds.bolNoRepeat else "repeats"]
+		return
 	nodHud.text = "\n".join([
 		"WebClouds   %d fps (%.1f ms)   %s" % [Engine.get_frames_per_second(), fltFrameMsec, RenderingServer.get_video_adapter_name()],
 		"Cloud pass %dx%d (scale %.2f)   quality %s, %d steps   SDF skipping %s   temporal %s   depth %s" % [nodClouds.vc2iCloudSize.x, nodClouds.vc2iCloudSize.y, nodClouds.fltResolutionScale, WebCloudRenderer.Quality.keys()[nodClouds.intQuality], nodClouds.intMaxSteps, "on" if nodClouds.bolUseSdf else "OFF", "on" if nodClouds.bolTemporal else "off", "soft" if nodClouds.bolSoftDepth else "hard"],
