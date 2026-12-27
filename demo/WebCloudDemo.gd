@@ -4,7 +4,8 @@ extends Node3D
 ##
 ## Keys: 1/2/3 quality, Y style (anime, fluffy, dusty), R resolution scale, T temporal on/off, Z soft/hard depth,
 ## V escort ship on/off, F debug view, K SDF skipping on/off, O cloud shadows, arrows = sun,
-## H hide HUD, G next viewpoint.
+## H hide HUD, G next viewpoint, P freighter on/off (it ploughs through the clouds),
+## X blast at the crosshair.
 ## Run with `-- --capture=<dir>` to save a set of screenshots and quit.
 
 @onready var nodCamera: Camera3D = $FlyCamera
@@ -18,6 +19,10 @@ var fltScaleArray: PackedFloat32Array = PackedFloat32Array([0.35, 0.5, 0.75, 1.0
 var intScaleIndex: int = 2
 var intDebugView: int = 0
 var nodEscort: Node3D
+var nodFreighter: Node3D
+var vc3FreighterCentre: Vector3
+var fltFreighterAngle: float = 0.0
+const fltFreighterCircle := 800.0
 var dicViewpointArray: Array[Dictionary] = []
 var intViewpointIndex: int = 0
 var strCaptureDir: String = ""
@@ -82,6 +87,7 @@ func _place_scene() -> void:
 	nodDeck.name = "TestDeck"
 	add_child(nodDeck)
 	nodDeck.global_position = Vector3(vc3Start.x, 200.0, vc3Start.z)
+	_add_freighter(vc3Start, vc3Toward)
 	nodEscort = _make_ship(0.6, Color(0.9, 0.75, 0.2))
 	nodCamera.add_child(nodEscort)
 	nodEscort.position = Vector3(14.0, -9.0, -70.0)
@@ -144,6 +150,45 @@ func _add_ship(vc3Pos: Vector3, vc3Forward: Vector3, fltScale: float, colHull: C
 	nodShip.look_at(vc3Pos + vc3Forward, Vector3.UP)
 
 
+## A big ship that circles through the clouds ahead, shoving them aside.
+func _add_freighter(vc3Start: Vector3, vc3Toward: Vector3) -> void:
+	nodFreighter = _make_ship(3.2, Color(0.72, 0.36, 0.24))
+	add_child(nodFreighter)
+	# The near side of its circle runs just inside the face of the nearest cloud.
+	var fltFace := _march_until(nodClouds.resCloudData, vc3Start, vc3Toward, 0.0, true)
+	vc3FreighterCentre = vc3Start + vc3Toward * (fltFace + fltFreighterCircle + 150.0) + Vector3(0.0, -60.0, 0.0)
+	# Start a little before that near side.
+	fltFreighterAngle = atan2(-vc3Toward.z, -vc3Toward.x) - 0.9
+	var nodPusher := WebPusher.new()
+	nodPusher.fltRadius = 220.0
+	nodPusher.fltWakeSeconds = 5.0
+	nodPusher.fltMaxWake = 7.0
+	nodFreighter.add_child(nodPusher)
+	_move_freighter(0.0)
+
+
+func _move_freighter(fltDelta: float) -> void:
+	if nodFreighter == null:
+		return
+	fltFreighterAngle += fltDelta * 0.1
+	var vc3Out := Vector3(cos(fltFreighterAngle), 0.0, sin(fltFreighterAngle))
+	# Absolute cloud position, less whatever the floating origin has moved.
+	nodFreighter.global_position = vc3FreighterCentre + vc3Out * fltFreighterCircle - nodClouds.vc3WorldOffset
+	nodFreighter.look_at(nodFreighter.global_position + vc3Out.cross(Vector3.DOWN), Vector3.UP)
+
+
+func _blast_at_crosshair() -> void:
+	var vc3From := nodCamera.global_position
+	var vc3Dir := -nodCamera.global_transform.basis.z
+	var fltT := 60.0
+	while fltT < 12000.0:
+		var fltDistance := nodClouds.get_cloud_distance(vc3From + vc3Dir * fltT)
+		if fltDistance < 0.0:
+			break
+		fltT += maxf(fltDistance * 0.45, 30.0)
+	WebPusher.explode(self, vc3From + vc3Dir * (fltT + 120.0), clampf(fltT * 0.22, 180.0, 700.0), 9.0)
+
+
 func _make_ship(fltScale: float, colHull: Color) -> Node3D:
 	var nodShip := Node3D.new()
 	var resHull := StandardMaterial3D.new()
@@ -199,6 +244,11 @@ func _unhandled_input(objEvent: InputEvent) -> void:
 		KEY_F:
 			intDebugView = (intDebugView + 1) % 4
 			_set_debug_view(intDebugView)
+		KEY_P:
+			if nodFreighter:
+				nodFreighter.visible = not nodFreighter.visible
+		KEY_X:
+			_blast_at_crosshair()
 		KEY_H:
 			nodHud.visible = not nodHud.visible
 		KEY_O:
@@ -242,6 +292,7 @@ func _apply_sun() -> void:
 
 
 func _process(fltDelta: float) -> void:
+	_move_freighter(fltDelta)
 	fltFrameMsec = lerpf(fltFrameMsec, fltDelta * 1000.0, 0.05)
 	var fltSunTurn := 0.0
 	var fltSunLift := 0.0
@@ -273,9 +324,9 @@ func _update_hud() -> void:
 	nodHud.text = "\n".join([
 		"WebClouds   %d fps (%.1f ms)   %s" % [Engine.get_frames_per_second(), fltFrameMsec, RenderingServer.get_video_adapter_name()],
 		"Cloud pass %dx%d (scale %.2f)   quality %s, %d steps   SDF skipping %s   temporal %s   depth %s" % [nodClouds.vc2iCloudSize.x, nodClouds.vc2iCloudSize.y, nodClouds.fltResolutionScale, WebCloudRenderer.Quality.keys()[nodClouds.intQuality], nodClouds.intMaxSteps, "on" if nodClouds.bolUseSdf else "OFF", "on" if nodClouds.bolTemporal else "off", "soft" if nodClouds.bolSoftDepth else "hard"],
-		"Altitude %.0f m   %s (distance %.0f m, density %.2f)   speed %.0f m/s   debug %s" % [vc3Cam.y, strWhere, fltDist, nodClouds.get_cloud_density(vc3Cam), nodCamera.fltSpeed, strDebug],
+		"Altitude %.0f m   %s (distance %.0f m, density %.2f)   sight to freighter %d%%   speed %.0f m/s   debug %s" % [vc3Cam.y, strWhere, fltDist, nodClouds.get_cloud_density(vc3Cam), roundi(WebSight.get_visibility(self, vc3Cam, nodFreighter.global_position) * 100.0) if nodFreighter else 0, nodCamera.fltSpeed, strDebug],
 		"Cloud shadows %s   floating origin %s, world offset (%.0f, %.0f, %.0f)" % ["on" if nodClouds.bolCloudShadows else "off", "auto" if nodClouds.bolAutoFloatingOrigin else "off", nodClouds.vc3WorldOffset.x, nodClouds.vc3WorldOffset.y, nodClouds.vc3WorldOffset.z],
-		"Click/RMB look  WASD QE move  Shift fast  Wheel speed  1/2/3 quality  R res  K SDF  O shadows  Y style  T temporal  Z depth  V escort  F debug  G viewpoint  Arrows sun  H hide",
+		"Click/RMB look  WASD QE move  Shift fast  Wheel speed  1/2/3 quality  R res  K SDF  O shadows\nY style  T temporal  Z depth  V escort  P freighter  X blast  F debug  G viewpoint  Arrows sun  H hide",
 	])
 
 

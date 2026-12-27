@@ -102,6 +102,8 @@ var _fltTime: float = 0.0
 var _fltUploadWait: float = 0.0
 var _intNextId: int = 1
 var _intScanId: int = 0
+## Ships, vehicles and blasts moving the gas this frame.
+var _nodPusherArray: Array[WebPusher] = []
 ## Neighbour steps: cell offset and cost in metres.
 var _vc3iStepArray: Array[Vector3i] = []
 var _fltStepArray := PackedFloat32Array()
@@ -133,6 +135,7 @@ class Release:
 
 func _ready() -> void:
 	add_to_group(strGroup)
+	add_to_group(WebSight.strGroup)
 	_build_steps()
 	_build_mesh()
 	rescan()
@@ -520,9 +523,15 @@ func _update_shader() -> void:
 	if vc3Low.x > vc3High.x:
 		_nodMesh.visible = false
 		return
-	vc3Low = vc3Low.max(Vector3.ZERO)
-	vc3High = vc3High.min(Vector3(vc3iCells) * fltCellSize)
 	var vc3Origin := get_origin()
+	# Things pushing the gas can move it past where it would have stopped.
+	_nodPusherArray = _collect_pushers(AABB(vc3Origin + vc3Low, vc3High - vc3Low))
+	var fltPushed := 0.0
+	for nodPusher in _nodPusherArray:
+		fltPushed = maxf(fltPushed, nodPusher.fltRadius * nodPusher.fltStrength)
+	WebPusher.set_uniforms(_resMaterial, _nodPusherArray, vc3Origin)
+	vc3Low = (vc3Low - Vector3.ONE * fltPushed).max(Vector3.ZERO)
+	vc3High = (vc3High + Vector3.ONE * fltPushed).min(Vector3(vc3iCells) * fltCellSize)
 	(_nodMesh.mesh as BoxMesh).size = vc3High - vc3Low
 	_nodMesh.global_position = vc3Origin + (vc3Low + vc3High) * 0.5
 	_resMaterial.set_shader_parameter("intReleaseCount", intCount)
@@ -541,6 +550,14 @@ func _update_shader() -> void:
 	_resMaterial.set_shader_parameter("fltShadow", fltShadow)
 	_resMaterial.set_shader_parameter("intMaxSteps", intMaxSteps)
 	apply_look(_resMaterial)
+
+
+## Pushers whose push reaches into a box of the scene.
+func _collect_pushers(objBox: AABB) -> Array[WebPusher]:
+	return WebPusher.collect(self, objBox.get_center(), true, 0.0).filter(func(nodPusher: WebPusher) -> bool:
+		var vc4Tail := nodPusher.get_tail()
+		var fltFar := nodPusher.fltRadius * nodPusher.fltStrength * WebPusher.fltReach
+		return objBox.grow(fltFar).intersects_segment(nodPusher.global_position, Vector3(vc4Tail.x, vc4Tail.y, vc4Tail.z)) != null or objBox.grow(fltFar).has_point(nodPusher.global_position))
 
 
 ## Colours, light direction and brightness; shared with canister trails.
@@ -585,11 +602,24 @@ func get_gas_depth(vc3ScenePos: Vector3) -> float:
 	if not _is_inside(vc3iCell):
 		return -fltFar
 	var intIndex := _get_index(vc3iCell)
+	# Pushed gas: look where it came from, as long as it could have got here.
+	var intFrom := intIndex
+	var fltPushed := 0.0
+	var vc4From := WebPusher.look_up(vc3ScenePos, _nodPusherArray)
+	if vc4From.w > 0.0:
+		return -vc4From.w
+	var vc3From := Vector3(vc4From.x, vc4From.y, vc4From.z)
+	if vc3From != vc3ScenePos:
+		var vc3iFrom := Vector3i(((vc3From - get_origin()) / fltCellSize).floor())
+		if not _is_inside(vc3iFrom):
+			return -fltFar
+		intFrom = _get_index(vc3iFrom)
+		fltPushed = vc3From.distance_to(vc3ScenePos) * 1.6 + fltCellSize
 	var fltDepth := -fltFar
 	for objRelease in _objReleaseArray:
 		if objRelease.bolSpreadDone and objRelease.fltBroken < 0.6 and objRelease.fltSpread > 0.0:
 			# Puffs stand proud of the front by about half their height.
-			fltDepth = maxf(fltDepth, objRelease.fltSpread + fltPuffHeight * 0.5 - objRelease.fltReachArray[intIndex])
+			fltDepth = maxf(fltDepth, objRelease.fltSpread + fltPuffHeight * 0.5 - maxf(objRelease.fltReachArray[intFrom], objRelease.fltReachArray[intIndex] - fltPushed))
 	return fltDepth
 
 

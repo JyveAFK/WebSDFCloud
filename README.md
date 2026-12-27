@@ -47,7 +47,7 @@ On a real GPU expect far higher frame rates. Press **K** in the demo to compare 
 
 ## Use it in your own scene
 
-1. Copy the `web_clouds/` folder into your project.
+1. Copy the `web_clouds/` and `web_shared/` folders into your project.
 2. Set the project to the Compatibility renderer (required for web anyway).
 3. Add a `Node`, attach `WebCloudRenderer.gd`, and set:
    * `nodCamera` (optional): your Camera3D. Leave it empty to use the scene's active camera; it is checked every frame, so switching cameras works.
@@ -124,7 +124,7 @@ Attach `WebCloudLight.gd` to an `OmniLight3D`. It lights meshes as usual, and th
 ### Tear gas and smoke (`web_gas/`)
 
 Gas that billows out at ground level, creeps around walls and blocks sight. It is separate from the
-clouds (centimetres instead of kilometres) and works without them.
+clouds (centimetres instead of kilometres) and works without them: copy `web_gas/` and `web_shared/`.
 
 1. Add a `Node3D` with `WebGasField.gd` on the ground in the middle of the area and set `vc3Size`.
    At start-up it finds the solid cells: anything with a collision shape on `intCollisionMask`, except
@@ -156,6 +156,38 @@ release. It spreads by volume, so gas goes further in narrow streets.
 Limits: 8 releases at once (a ninth replaces the oldest), one release takes 0.1 to 0.2 s of work spread
 over frames, walls should be at least half a cell (0.38 m) thick, and gas stops at the edge of the box.
 
+### Ships and explosions push clouds and gas aside (`web_shared/WebPusher.gd`)
+
+One node moves both the clouds and the gas. Nothing is cut out: cloud and gas are squeezed outward, so
+puffs ride along, and they slide back as the pusher lets go.
+
+```gdscript
+# On a ship or vehicle: a hole that is dragged along, with a wake that closes behind it.
+var nodPusher := WebPusher.new()
+nodPusher.fltRadius = 200.0        # a bit larger than the hull
+nodPusher.fltWakeSeconds = 4.0
+nodShip.add_child(nodPusher)
+
+# A blast: thrown outward, then settles back over 8 seconds. Frees itself.
+WebPusher.explode(self, vc3Position, 400.0, 8.0)
+```
+
+The dust wall, cloud shadows and the gameplay queries follow it too. Gas is not pushed through walls.
+Each renderer uses the 8 pushers that look biggest from the camera. Cost per frame in software
+rendering: next to nothing with none, 10 to 15% with one, about 65% with eight.
+
+### Line of sight (`web_shared/WebSight.gd`)
+
+`WebSight.get_visibility(self, from, to)` gives 1 for clear air down to 0 for nothing, counting clouds,
+the dust wall and gas together (a query through cloud took about 0.15 ms). For enemies:
+
+```gdscript
+if WebSight.can_see(self, vc3Eyes, vc3Player, 0.15, 1):  # needed visibility, physics layers of walls
+```
+
+Pass a wall mask only from `_physics_process()`. Clouds are judged by their base shape, so thin wisps
+do not count.
+
 ### Gameplay queries (CPU, cheap)
 
 ```gdscript
@@ -183,6 +215,8 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 | O | Cloud shadows on/off (the green test deck sits below the clouds) |
 | T | Temporal blending on/off |
 | Y | Style: anime, fluffy, dusty (also in the dust storm demo) |
+| P | Freighter that ploughs through the clouds on/off |
+| X | Blast at the crosshair (all demos). In the gas demo, **3** sends a van through |
 | Z | Soft / hard mesh depth |
 | F | Debug: cloud depth, mesh visibility, step heatmap |
 | V | Escort ship on/off |

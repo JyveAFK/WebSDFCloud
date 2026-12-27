@@ -189,6 +189,8 @@ const intShaderLights := 6
 const vc3FrontStretch := Vector3(1.0, 0.75, 1.0)
 var _nodLastFront: WebCloudFront
 var _vc3LastFrontPos: Vector3 = Vector3.ZERO
+## Ships and blasts pushing cloud about this frame.
+var _nodPusherArray: Array[WebPusher] = []
 ## Last frame's fog lights by instance id: position, range, colour, core, shadows.
 var _dicLastLights: Dictionary = {}
 var _fltFadeTarget: float = 1.0
@@ -206,6 +208,7 @@ var _fltStepBase: float = 70.0
 func _ready() -> void:
 	# Run after cameras and controllers have moved this frame.
 	process_priority = 1000
+	add_to_group(WebSight.strGroup)
 	if resCloudData == null:
 		resCloudData = WebCloudData.new()
 	if not resCloudData.is_baked():
@@ -460,6 +463,8 @@ func _process(fltDelta: float) -> void:
 	_set_front_uniforms(resMaterial, nodFront)
 	_set_front_look_uniforms(resMaterial, nodFront)
 	_set_light_uniforms(resMaterial, trnCam.origin)
+	_nodPusherArray = WebPusher.collect(self, trnCam.origin, false)
+	WebPusher.set_uniforms(resMaterial, _nodPusherArray)
 
 	nodViewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
@@ -520,6 +525,7 @@ func _set_shadow_uniforms(nodFront: WebCloudFront) -> void:
 		return
 	_set_volume_uniforms(_resCompositeMaterial)
 	_set_front_uniforms(_resCompositeMaterial, nodFront)
+	WebPusher.set_uniforms(_resCompositeMaterial, _nodPusherArray)
 	_resCompositeMaterial.set_shader_parameter("texShape", resCloudData.get_shape_texture())
 	_resCompositeMaterial.set_shader_parameter("vc3SunDir", _vc3SunDirCurrent)
 	# Shadows only matter while the sun is actually lighting the scene.
@@ -662,6 +668,8 @@ func shift_origin(vc3Shift: Vector3) -> void:
 	_matPrevViewProj = _matPrevViewProj * Projection(Transform3D(Basis.IDENTITY, vc3Shift))
 	_vc3PrevCamPos -= vc3Shift
 	_vc3LastFrontPos -= vc3Shift
+	for nodEach in get_tree().get_nodes_in_group(WebPusher.strGroup):
+		(nodEach as WebPusher).shift_origin(vc3Shift)
 	for dicLight: Dictionary in _dicLastLights.values():
 		dicLight["vc3Pos"] -= vc3Shift
 	print("[WebClouds] Origin shifted by %s, total offset %s" % [vc3Shift, vc3WorldOffset])
@@ -750,21 +758,81 @@ func get_sun_light() -> DirectionalLight3D:
 ## inside). vc3WorldPos is a scene position; the floating-origin offset is
 ## added for you.
 func get_cloud_distance(vc3WorldPos: Vector3) -> float:
+	return _distance_at(vc3WorldPos, _get_pushers(vc3WorldPos), get_front(vc3WorldPos))
+
+
+## Pushers near a point. Cheap, but ask once when sampling many points.
+func _get_pushers(vc3WorldPos: Vector3) -> Array[WebPusher]:
+	return WebPusher.collect(self, vc3WorldPos, false, 0.02)
+
+
+func _distance_at(vc3WorldPos: Vector3, nodPusherArray: Array[WebPusher], nodFront: WebCloudFront) -> float:
 	var fltDistance := 1.0e9
+	var fltHole := -1.0e9
+	if not nodPusherArray.is_empty():
+		var vc4From := WebPusher.look_up(vc3WorldPos, nodPusherArray)
+		vc3WorldPos = Vector3(vc4From.x, vc4From.y, vc4From.z)
+		fltHole = vc4From.w
 	if resCloudData and bolCloudLayer:
 		fltDistance = resCloudData.get_signed_distance(vc3WorldPos + vc3WorldOffset)
-	var nodFront := get_front(vc3WorldPos)
 	if nodFront != null:
 		fltDistance = minf(fltDistance, nodFront.get_front_distance(vc3WorldPos))
-	return fltDistance
+	return maxf(fltDistance, fltHole)
 
 
 ## Rough density 0..1 of cloud or dust at a scene position.
 func get_cloud_density(vc3WorldPos: Vector3) -> float:
+	return _density_at(vc3WorldPos, _get_pushers(vc3WorldPos), get_front(vc3WorldPos))
+
+
+func _density_at(vc3WorldPos: Vector3, nodPusherArray: Array[WebPusher], nodFront: WebCloudFront) -> float:
 	var fltDensity := 0.0
+	if not nodPusherArray.is_empty():
+		var vc4From := WebPusher.look_up(vc3WorldPos, nodPusherArray)
+		if vc4From.w > 0.0:
+			return 0.0
+		vc3WorldPos = Vector3(vc4From.x, vc4From.y, vc4From.z)
 	if resCloudData and bolCloudLayer:
 		fltDensity = resCloudData.get_density(vc3WorldPos + vc3WorldOffset)
-	var nodFront := get_front(vc3WorldPos)
 	if nodFront != null:
 		fltDensity = maxf(fltDensity, nodFront.get_front_density(vc3WorldPos))
 	return fltDensity
+
+
+## How much can be seen between two scene positions through cloud and dust:
+## 1 = clear air, 0 = nothing. Uses the base shapes, so thin wisps are missed.
+## WebSight.get_visibility() adds gas from WebGasField.
+func get_visibility(vc3From: Vector3, vc3To: Vector3) -> float:
+	var fltLength := vc3From.distance_to(vc3To)
+	if fltLength < 0.01 or not bolReady:
+		return 1.0
+	var vc3Dir := (vc3To - vc3From) / fltLength
+	var nodFront := get_front(vc3From.lerp(vc3To, 0.5))
+	# Pushers near either end or anywhere between: judge them from the middle.
+	var nodPusherArray := WebPusher.collect(self, vc3From.lerp(vc3To, 0.5), false, 0.0)
+	var fltOptical := 0.0
+	var fltThickness := fltExtinction * (0.2 if intStyle == CloudStyle.DUSTY else 1.0)
+	var fltT := 0.0
+	for intStep in 512:
+		if fltT >= fltLength:
+			break
+		var vc3P := vc3From + vc3Dir * fltT
+		var fltDistance := _distance_at(vc3P, nodPusherArray, nodFront)
+		if fltDistance > 40.0:
+			# Clear air: jump. Pushed cloud may be nearer than its distance says.
+			fltT += maxf(fltDistance / (WebPusher.fltStretch if not nodPusherArray.is_empty() else 1.0) * 0.9, 20.0)
+			continue
+		var fltStep := minf(20.0, fltLength - fltT)
+		var fltDensity := _density_at(vc3P + vc3Dir * fltStep * 0.5, nodPusherArray, null)
+		fltOptical += fltDensity * fltThickness * fltStep
+		if nodFront != null:
+			fltOptical += _dust_density_at(vc3P + vc3Dir * fltStep * 0.5, nodPusherArray, nodFront) * nodFront.fltExtinction * fltStep
+		if fltOptical > 6.0:
+			return 0.0
+		fltT += fltStep
+	return exp(-fltOptical)
+
+
+func _dust_density_at(vc3WorldPos: Vector3, nodPusherArray: Array[WebPusher], nodFront: WebCloudFront) -> float:
+	var vc4From := WebPusher.look_up(vc3WorldPos, nodPusherArray)
+	return 0.0 if vc4From.w > 0.0 else nodFront.get_front_density(Vector3(vc4From.x, vc4From.y, vc4From.z))

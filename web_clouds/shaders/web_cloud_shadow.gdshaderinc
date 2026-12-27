@@ -3,6 +3,7 @@
 // summing base density from the shape volume (no detail noise: soft shadows).
 
 #include "res://web_clouds/shaders/web_cloud_front.gdshaderinc"
+#include "res://web_shared/shaders/web_push.gdshaderinc"
 
 uniform bool bolCloudShadows = false;
 uniform bool bolCloudLayer = true;      // the repeating cloud tile casts shadows
@@ -21,9 +22,15 @@ uniform int intShadowSteps = 6;
 const float fltShadowMaxRay = 9000.0;
 
 float shadow_base_density(vec3 vc3P) {
+	float fltEdge = 1.0;
+	if (intPusherCount > 0) {
+		Push objPush = push_at(vc3P);
+		vc3P = objPush.vc3From;
+		fltEdge = objPush.fltEdge;
+	}
 	float fltV = clamp((vc3P.y - fltCloudBottom) / (fltCloudTop - fltCloudBottom), 0.5 / fltShapeSizeY, 1.0 - 0.5 / fltShapeSizeY);
 	vec3 vc3Uvw = vec3((vc3P.x + vc2ShapeOffset.x) / fltTileSize, fltV, (vc3P.z + vc2ShapeOffset.y) / fltTileSize);
-	return texture(texShape, vc3Uvw).g;
+	return texture(texShape, vc3Uvw).g * fltEdge;
 }
 
 // Base density times metres along the sun ray, through the cloud tile.
@@ -64,7 +71,15 @@ float front_shadow_depth(vec3 vc3WorldPos) {
 		if (intI >= intShadowSteps) {
 			break;
 		}
-		fltOptical += sample_front(vc3Ro + vc3Rd * (vc2Range.x + (float(intI) + 0.5) * fltStep)).y * fltStep;
+		float fltT = vc2Range.x + (float(intI) + 0.5) * fltStep;
+		vec3 vc3Local = vc3Ro + vc3Rd * fltT;
+		float fltEdge = 1.0;
+		if (intPusherCount > 0) {
+			Push objPush = push_at(vc3WorldPos + vc3SunDir * fltT);
+			vc3Local = (matFrontInv * vec4(objPush.vc3From, 1.0)).xyz;
+			fltEdge = objPush.fltEdge;
+		}
+		fltOptical += sample_front(vc3Local).y * fltEdge * fltStep;
 	}
 	return fltOptical;
 }

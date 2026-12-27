@@ -12,6 +12,8 @@ uniform sampler3D texReachA : filter_linear, repeat_disable;
 uniform sampler3D texReachB : filter_linear, repeat_disable;
 uniform sampler3D texPuffs : filter_linear, repeat_enable;
 
+#include "res://web_shared/shaders/web_push.gdshaderinc"
+
 const int intMaxReleases = 8;
 uniform int intReleaseCount = 0;                // highest channel in use + 1
 uniform vec4 vc4SourceArray[intMaxReleases];    // xyz = source in field space, w = spread (metres)
@@ -69,11 +71,25 @@ vec3 pattern(vec3 vc3P, int intI) {
 }
 
 float gas(vec3 vc3P) {
+	Push objPush = Push(vc3P, -1e9, 1.0, 1e9, 0.0);
 	int intI;
-	float fltD = front(vc3P, intI);
+	float fltD;
+	if (intPusherCount > 0) {
+		objPush = push_at(vc3P);
+		if (objPush.fltNear <= 0.0) {
+			// Pushed gas still has to be able to get here: not through a wall.
+			float fltHere = front(vc3P, intI) - length(vc3P - objPush.vc3From) * 1.6 - fltCellSize;
+			fltD = max(front(objPush.vc3From, intI), fltHere);
+		} else {
+			fltD = front(vc3P, intI);
+		}
+		vc3P = objPush.vc3From;
+	} else {
+		fltD = front(vc3P, intI);
+	}
 	float fltHeight = vc4StateArray[intI].z;
 	if (fltD > fltHeight * 1.6) {
-		return fltD - fltHeight * 1.35;
+		return push_distance(fltD - fltHeight * 1.35, objPush);
 	}
 	vec3 vc3Q = pattern(vc3P, intI);
 	// The root turns shallow domes into round balls with sharp folds.
@@ -85,6 +101,11 @@ float gas(vec3 vc3P) {
 	if (fltBroken > 0.0) {
 		// Clearing: only the hearts of the puffs are left, and they shrink away.
 		fltD = max(fltD, (fltBroken * 1.29 - fltPuffs) * fltPuffSize * 0.4);
+	}
+	if (intPusherCount > 0) {
+		// The wall of a hole is made of puffs as well.
+		fltD = push_distance(fltD, objPush);
+		fltD = max(fltD, objPush.fltHole + fltHeight * 0.6 * (0.7 - fltPuffs));
 	}
 	return fltD;
 }
@@ -127,6 +148,9 @@ vec3 shade(vec3 vc3P, vec3 vc3CameraRight, vec3 vc3CameraBack, float fltPixel) {
 		float fltInk = 1.0 - smoothstep(0.10, 0.28, fltGap);
 		// And along the crease between puffs, fading out where the light floods it.
 		int intI;
+		if (intPusherCount > 0) {
+			vc3P = push_at(vc3P).vc3From;
+		}
 		front(vc3P, intI);
 		float fltCrease = texture(texPuffs, pattern(vc3P, intI)).g;
 		float fltWide = (0.02 + fltPixel * fltLineWidth * 0.35) * (1.0 - smoothstep(0.45, 0.85, fltTone));

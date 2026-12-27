@@ -1,7 +1,7 @@
 extends Node3D
 ## Gas demo: a city street with steps, an underpass, an alley and parked cars.
 ##
-## Keys: 1 one canister at the crosshair, 2 launcher volley over the area, C clear,
+## Keys: 3 a van drives through, X blast at the crosshair, 1 one canister at the crosshair, 2 launcher volley over the area, C clear,
 ## T next type (tear gas, smoke, steam, sand), Y next style (anime, fluffy, dusty),
 ## N day / night, G next viewpoint, H hide HUD.
 ## Run with `-- --capture=<dir>` to save screenshots and quit.
@@ -129,6 +129,47 @@ func _fire_volley() -> void:
 		await get_tree().create_timer(0.22).timeout
 
 
+## A van that drives down the street and shoves the gas aside.
+func _send_van() -> void:
+	var nodVan := AnimatableBody3D.new()
+	nodVan.sync_to_physics = false
+	add_child(nodVan)
+	for dicPart: Dictionary in [{"size": Vector3(2.1, 1.5, 5.0), "y": 1.1}, {"size": Vector3(2.0, 0.9, 3.4), "y": 2.2}]:
+		var resMesh := BoxMesh.new()
+		resMesh.size = dicPart["size"]
+		var resMaterial := StandardMaterial3D.new()
+		resMaterial.albedo_color = Color(0.85, 0.75, 0.3)
+		var nodMesh := MeshInstance3D.new()
+		nodMesh.mesh = resMesh
+		nodMesh.material_override = resMaterial
+		nodMesh.position.y = dicPart["y"]
+		nodVan.add_child(nodMesh)
+	var nodPusher := WebPusher.new()
+	nodPusher.fltRadius = 2.9
+	nodPusher.fltWakeSeconds = 1.6
+	nodPusher.fltMaxWake = 5.0
+	nodPusher.position.y = 1.5
+	nodVan.add_child(nodPusher)
+	nodVan.global_position = Vector3(-1.2, 0.0, 34.0)
+	var objTween := nodVan.create_tween()
+	objTween.tween_property(nodVan, "global_position:z", -34.0, 6.5)
+	objTween.tween_callback(nodVan.queue_free)
+
+
+func _blast_at_crosshair() -> void:
+	var vc3Dir := -nodCamera.global_transform.basis.z
+	# Go off where the crosshair meets gas, otherwise on what it hits.
+	for intStep in 160:
+		var vc3P := nodCamera.global_position + vc3Dir * (4.0 + intStep * 0.5)
+		if nodField.is_in_gas(vc3P):
+			WebPusher.explode(self, vc3P + vc3Dir * 2.0, 5.0, 5.0)
+			return
+	var objQuery := PhysicsRayQueryParameters3D.create(nodCamera.global_position, nodCamera.global_position + vc3Dir * 120.0)
+	var dicHit := get_world_3d().direct_space_state.intersect_ray(objQuery)
+	if not dicHit.is_empty():
+		WebPusher.explode(self, dicHit["position"], 5.0, 5.0)
+
+
 func _set_night(bolOn: bool) -> void:
 	bolNight = bolOn
 	nodSun.light_energy = 0.25 if bolOn else 1.0
@@ -153,6 +194,10 @@ func _unhandled_input(objEvent: InputEvent) -> void:
 			_throw_at_crosshair()
 		KEY_2:
 			_fire_volley()
+		KEY_3:
+			_send_van()
+		KEY_X:
+			_blast_at_crosshair()
 		KEY_C:
 			nodField.clear_all()
 		KEY_T:
@@ -174,8 +219,8 @@ func _process(_fltDelta: float) -> void:
 	nodHud.text = "\n".join([
 		"WebGas   %d fps   %d of %d releases" % [Engine.get_frames_per_second(), nodField.get_release_count(), WebGasField.intMaxReleases],
 		"Type: %s   Style: %s" % [WebGasField.GasType.keys()[nodField.intType].capitalize(), WebGasField.GasStyle.keys()[nodField.intStyle].capitalize()],
-		"Camera is %s   view along the street %d%%" % ["IN GAS" if nodField.is_in_gas(vc3Cam) else "in clear air", roundi(nodField.get_visibility(vc3Cam, Vector3(0, 1.6, -8)) * 100.0)],
-		"1 one canister at the crosshair  2 launcher volley  C clear  T type  Y style  N night  G viewpoint  H hide  Click look  WASD QE fly  Shift fast",
+		"Camera is %s   view along the street %d%%" % ["IN GAS" if nodField.is_in_gas(vc3Cam) else "in clear air", roundi(WebSight.get_visibility(self, vc3Cam, Vector3(0, 1.6, -8)) * 100.0)],
+		"1 one canister at the crosshair  2 launcher volley  3 van  X blast  C clear\nT type  Y style  N night  G viewpoint  H hide  Click look  WASD QE fly  Shift fast",
 	])
 
 
