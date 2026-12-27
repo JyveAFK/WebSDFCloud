@@ -22,11 +22,13 @@ Where things are. What it does, its settings, demo keys and known limits: [READM
 | `WebCloudRenderer.gd` | The node you add. In order: settings, start-up and baking, building viewports and quad, quality, fades and "settled" signals, per frame, floating origin, lighting, gameplay queries. | Data, baker, both shaders, your camera, sun and sky material |
 | `WebCloudData.gd` | The baked resource: generation settings, stored bytes, 3D textures, and distance and density lookups on the CPU. | Filled by the baker; read by the renderer and demo |
 | `WebCloudBaker.gd` | Makes the data in stages: scatter blobs, mid-level deck, distance field, detail noise. Pauses between frames when given a SceneTree. | Used by the renderer and `tools/bake_clouds.gd` |
+| `WebCloudPatches.gd` | The no-repeat sky for CPU queries, and its shader values. | Used by the renderer; same maths as `web_cloud_shape.gdshaderinc` |
 | `WebCloudFront.gd` | Dust wall node: movement, rolling, morphing between shapes, camera-inside effects, its own queries. | Its front data; found by the renderer |
 | `WebCloudFrontData.gd` | Baked shape of one dust wall: a single box that does not repeat. Extends `WebCloudData`. | Filled by `bake_front()` in the baker |
 | `WebCloudLight.gd` | Script for an `OmniLight3D` that also lights fog; `flash()`. | Found by the renderer |
 | `shaders/web_cloud_march.gdshader` | Ray march through the cloud tile and the dust wall, sun and point lighting, blending with the last frame, depth packing. | Runs in the SubViewports |
 | `shaders/web_cloud_composite.gdshader` | Upsamples the clouds and hides or fogs them against meshes; depth debug views. | Runs on the quad |
+| `shaders/web_cloud_shape.gdshaderinc` | Reading the cloud tile: `sample_shape()`, plain or without repeats. | Included by the march and the shadow file |
 | `shaders/web_cloud_shadow.gdshaderinc` | Cloud and dust shadows on meshes. | Included by the composite |
 | `shaders/web_cloud_front.gdshaderinc` | Where the dust wall is and how to sample it. | Included by the march and the shadow file |
 | `baked/web_cloud_front.res`, `baked/web_cloud_front_b.res` | Two dust wall shapes. Generated. | |

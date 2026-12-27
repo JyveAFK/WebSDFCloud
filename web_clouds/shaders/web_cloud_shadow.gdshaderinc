@@ -2,17 +2,12 @@
 // March from a mesh's world position toward the sun through the cloud slab,
 // summing base density from the shape volume (no detail noise: soft shadows).
 
+#include "res://web_clouds/shaders/web_cloud_shape.gdshaderinc"
 #include "res://web_clouds/shaders/web_cloud_front.gdshaderinc"
 #include "res://web_shared/shaders/web_push.gdshaderinc"
 
 uniform bool bolCloudShadows = false;
 uniform bool bolCloudLayer = true;      // the repeating cloud tile casts shadows
-uniform sampler3D texShape : filter_linear, repeat_enable;
-uniform float fltTileSize = 20000.0;
-uniform float fltCloudBottom = 600.0;   // local (scene) heights
-uniform float fltCloudTop = 6600.0;
-uniform vec2 vc2ShapeOffset = vec2(0.0); // floating origin, wrapped to one tile
-uniform float fltShapeSizeY = 48.0;
 uniform vec3 vc3SunDir = vec3(0.4, 0.55, 0.3);
 uniform float fltShadowStrength = 0.6;
 uniform float fltShadowDensity = 0.003;
@@ -28,9 +23,7 @@ float shadow_base_density(vec3 vc3P) {
 		vc3P = objPush.vc3From;
 		fltEdge = objPush.fltEdge;
 	}
-	float fltV = clamp((vc3P.y - fltCloudBottom) / (fltCloudTop - fltCloudBottom), 0.5 / fltShapeSizeY, 1.0 - 0.5 / fltShapeSizeY);
-	vec3 vc3Uvw = vec3((vc3P.x + vc2ShapeOffset.x) / fltTileSize, fltV, (vc3P.z + vc2ShapeOffset.y) / fltTileSize);
-	return texture(texShape, vc3Uvw).g * fltEdge;
+	return sample_shape(vc3P).y * fltEdge;
 }
 
 // Base density times metres along the sun ray, through the cloud tile.
