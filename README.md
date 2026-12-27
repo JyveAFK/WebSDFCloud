@@ -79,10 +79,28 @@ Far from the origin, float precision falls off. The clouds handle a floating ori
 
 Either way, the clouds and the frame-to-frame blending carry on without a seam. Shifting by 123 km x 99 km in the test changed the image no more than one frame to the next does. The shift is stored in `vc3WorldOffset` (local position + offset = absolute cloud position). Inside the shader it is wrapped to one cloud tile and one noise period, so precision never degrades however far you travel. `get_cloud_distance()` and `get_cloud_density()` take scene positions and add the offset for you.
 
+### Cloud types
+
+Three bakes ship with the project. Give one to the renderer's `resCloudData`, or swap while running:
+
+| Type | File in `web_clouds/baked/` | What it is |
+| --- | --- | --- |
+| Cumulus | `web_cloud_data.res` | Separate heaps and towers, 1000 to 6600 m |
+| Stratocumulus | `web_cloud_stratocumulus.res` | A low, lumpy sheet with gaps, 700 to 2000 m |
+| Altocumulus | `web_cloud_altocumulus.res` | A high, thin field of small puffs, 4200 to 4900 m |
+
+```gdscript
+await nodClouds.change_clouds(load("res://web_clouds/baked/web_cloud_stratocumulus.res"), 2.0)  # fades out, then in
+await nodClouds.change_clouds(WebCloudData.make(WebCloudData.CloudType.ALTOCUMULUS, 7))         # bakes a new layout first
+```
+
+Every type works with the styles, the no-repeat sky, pushers, shadows and queries. The renderer draws
+one type at a time. Bake your own with `tools/bake_clouds.gd -- stratocumulus <seed>` (or `altocumulus`).
+
 ### A sky that never repeats
 
-The baked clouds are one 20 km tile that comes round again and again. Turn on `bolNoRepeat` and each
-patch of sky (about 12 km) uses it with its own random shift, turn and mirroring, blended along wavy
+The baked clouds are one tile (20 km for cumulus) that comes round again and again. Turn on `bolNoRepeat` and each
+patch of sky (about 12 km for cumulus) uses it with its own random shift, turn and mirroring, blended along wavy
 borders. It needs no extra memory or baking and works with the floating origin and all gameplay queries.
 
 It is off by default because it is slower: about 55% more time per frame in software rendering, which
@@ -228,6 +246,7 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 | O | Cloud shadows on/off (the green test deck sits below the clouds) |
 | T | Temporal blending on/off |
 | Y | Style: anime, fluffy, dusty (also in the dust storm demo) |
+| C | Cloud type: cumulus, stratocumulus, altocumulus |
 | L | Repeating sky / sky that never repeats |
 | P | Freighter that ploughs through the clouds on/off |
 | X | Blast at the crosshair (all demos). In the gas demo, **3** sends a van through |

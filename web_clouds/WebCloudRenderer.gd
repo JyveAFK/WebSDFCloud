@@ -204,6 +204,7 @@ var _dicLastLights: Dictionary = {}
 var _fltFadeTarget: float = 1.0
 var _fltFadeSeconds: float = 2.5
 var _bolFading: bool = false
+var _bolChangingClouds: bool = false
 ## True while faded out completely: nothing is rendered.
 var _bolHidden: bool = false
 ## Frame number before which a fade holds still.
@@ -262,6 +263,38 @@ func _on_bake_progress(strStage: String, fltProgress: float) -> void:
 	bake_progress.emit(strStage, fltProgress)
 
 
+func _set_cloud_textures(resMaterial: ShaderMaterial) -> void:
+	resMaterial.set_shader_parameter("texShape", resCloudData.get_shape_texture())
+	resMaterial.set_shader_parameter("texDetailLow", resCloudData.get_detail_low_texture())
+	resMaterial.set_shader_parameter("texDetailHigh", resCloudData.get_detail_high_texture())
+
+
+## Swap to other clouds while running, such as another type. The old ones fade
+## out and the new ones in, over fltSeconds each (0 = at once). Data that is not
+## baked yet is baked first, with bake_progress. Await it to know when it is done.
+func change_clouds(resData: WebCloudData, fltSeconds: float = 1.0) -> void:
+	if resData == null or _bolChangingClouds or not bolReady:
+		return
+	_bolChangingClouds = true
+	if not resData.is_baked():
+		var resBaker := WebCloudBaker.new(get_tree(), 12)
+		resBaker.progress_changed.connect(_on_bake_progress)
+		await resBaker.bake(resData)
+	var fltBefore := maxf(_fltFadeTarget, 0.0)
+	if fltSeconds > 0.0 and fltOpacity > 0.0:
+		fade_to(0.0, fltSeconds)
+		while fltOpacity > 0.0 and _fltFadeTarget <= 0.0:
+			await get_tree().process_frame
+	resCloudData = resData
+	for resMaterial in _resMarchMaterialArray:
+		_set_cloud_textures(resMaterial)
+	reset_history()
+	print("[WebClouds] Clouds changed to %s" % WebCloudData.CloudType.keys()[resData.intType].to_lower())
+	if fltSeconds > 0.0 and fltBefore > 0.0:
+		fade_to(fltBefore, fltSeconds)
+	_bolChangingClouds = false
+
+
 func _build_nodes() -> void:
 	var resMarchShader: Shader = load("res://web_clouds/shaders/web_cloud_march.gdshader")
 	for intIndex in 2:
@@ -278,9 +311,7 @@ func _build_nodes() -> void:
 		nodRect.set_anchors_preset(Control.PRESET_FULL_RECT)
 		var resMaterial := ShaderMaterial.new()
 		resMaterial.shader = resMarchShader
-		resMaterial.set_shader_parameter("texShape", resCloudData.get_shape_texture())
-		resMaterial.set_shader_parameter("texDetailLow", resCloudData.get_detail_low_texture())
-		resMaterial.set_shader_parameter("texDetailHigh", resCloudData.get_detail_high_texture())
+		_set_cloud_textures(resMaterial)
 		nodRect.material = resMaterial
 		nodViewport.add_child(nodRect)
 		add_child(nodViewport)
@@ -449,18 +480,21 @@ func _process(fltDelta: float) -> void:
 	resMaterial.set_shader_parameter("bolHistoryValid", bolTemporal and _bolHistoryValid)
 	resMaterial.set_shader_parameter("intMaxSteps", intMaxSteps)
 	resMaterial.set_shader_parameter("intLightSteps", _intLightSteps)
-	resMaterial.set_shader_parameter("fltStepBase", _fltStepBase)
+	resMaterial.set_shader_parameter("fltStepBase", _fltStepBase * resCloudData.fltStepFactor)
+	resMaterial.set_shader_parameter("fltShadeScale", resCloudData.fltShadeScale)
 	var bolDusty := intStyle == CloudStyle.DUSTY
 	var colTint := colDusty if bolDusty else colCloud
 	resMaterial.set_shader_parameter("bolAnime", intStyle == CloudStyle.ANIME)
 	resMaterial.set_shader_parameter("vc3CloudColor", Vector3(colTint.r, colTint.g, colTint.b))
 	resMaterial.set_shader_parameter("fltExtinction", fltExtinction * (0.2 if bolDusty else 1.0))
-	resMaterial.set_shader_parameter("fltErosion", fltErosion)
+	resMaterial.set_shader_parameter("fltErosion", fltErosion * resCloudData.fltErosionFactor)
 	resMaterial.set_shader_parameter("fltEdgeErosion", fltEdgeErosion)
-	resMaterial.set_shader_parameter("fltDetailScaleLow", fltDetailScaleLow)
-	resMaterial.set_shader_parameter("fltDetailScaleHigh", fltDetailScaleHigh)
-	resMaterial.set_shader_parameter("vc3DetailOffsetLow", _wrap_offset(vc3WorldOffset + _vc3DetailOffset, 1.0 / fltDetailScaleLow))
-	resMaterial.set_shader_parameter("vc3DetailOffsetHigh", _wrap_offset(vc3WorldOffset + _vc3DetailOffset * 2.0, 1.0 / fltDetailScaleHigh))
+	var fltScaleLow := fltDetailScaleLow * resCloudData.fltDetailFactor
+	var fltScaleHigh := fltDetailScaleHigh * resCloudData.fltDetailFactor
+	resMaterial.set_shader_parameter("fltDetailScaleLow", fltScaleLow)
+	resMaterial.set_shader_parameter("fltDetailScaleHigh", fltScaleHigh)
+	resMaterial.set_shader_parameter("vc3DetailOffsetLow", _wrap_offset(vc3WorldOffset + _vc3DetailOffset, 1.0 / fltScaleLow))
+	resMaterial.set_shader_parameter("vc3DetailOffsetHigh", _wrap_offset(vc3WorldOffset + _vc3DetailOffset * 2.0, 1.0 / fltScaleHigh))
 	resMaterial.set_shader_parameter("fltMaxDistance", fltMaxDistance)
 	resMaterial.set_shader_parameter("fltFogDistance", fltFogDistance)
 	resMaterial.set_shader_parameter("fltColorEncode", 1.0 if bolHdrStorage else 0.25)

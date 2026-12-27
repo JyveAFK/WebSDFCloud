@@ -50,14 +50,20 @@ func bake(resData: WebCloudData) -> void:
 	_intStageCount = intCloudStages
 	_intStage = 0
 	fltOverall = 0.0
-	print("[WebClouds] Bake start: seed %d, volume %dx%dx%d (%d voxels), tile %.0f m" % [resData.intSeed, resData.intSizeX, resData.intSizeY, resData.intSizeZ, intCount, resData.fltTileSize])
+	print("[WebClouds] Bake start: %s, seed %d, volume %dx%dx%d (%d voxels), tile %.0f m" % [WebCloudData.CloudType.keys()[resData.intType].to_lower(), resData.intSeed, resData.intSizeX, resData.intSizeY, resData.intSizeZ, intCount, resData.fltTileSize])
 
 	var fltFieldArray := PackedFloat32Array()
 	fltFieldArray.resize(intCount)
 	fltFieldArray.fill(0.0)
 
-	await _scatter_and_splat(resData, fltFieldArray)
-	await _add_deck(resData, fltFieldArray)
+	match resData.intType:
+		WebCloudData.CloudType.STRATOCUMULUS:
+			await _lay_sheet(resData, fltFieldArray)
+		WebCloudData.CloudType.ALTOCUMULUS:
+			await _lay_puff_rows(resData, fltFieldArray)
+		_:
+			await _scatter_and_splat(resData, fltFieldArray)
+			await _add_deck(resData, fltFieldArray)
 	await _build_sdf(resData, fltFieldArray)
 	await _build_detail_noise(resData)
 
@@ -254,15 +260,103 @@ func _pick_position(resData: WebCloudData, resRng: RandomNumberGenerator, imgCov
 	return vc2Best * resData.fltTileSize
 
 
-func _splat_sphere(resData: WebCloudData, fltFieldArray: PackedFloat32Array, vc4Sphere: Vector4, fltBaseY: float) -> void:
+# --- Stratocumulus: lumps packed side by side into one low sheet.
+
+func _lay_sheet(resData: WebCloudData, fltFieldArray: PackedFloat32Array) -> void:
+	_set_progress("Laying the cloud sheet", 0.0, true)
+	var resRng := RandomNumberGenerator.new()
+	resRng.seed = resData.intSeed
+	var imgGaps := _gap_map(resData.intSeed + 31, 0.022)
+	var imgHeight := _gap_map(resData.intSeed + 57, 0.03)
+	var intCells := roundi(resData.fltTileSize / 760.0)
+	var fltCell := resData.fltTileSize / intCells
+	var intLumps := 0
+	for intZ in intCells:
+		for intX in intCells:
+			var vc2Pos := Vector2(intX + 0.5 * (intZ % 2) + resRng.randf_range(-0.42, 0.42), intZ + resRng.randf_range(-0.42, 0.42)) * fltCell
+			var fltThere := _read_map(imgGaps, vc2Pos / resData.fltTileSize)
+			# 1 deep in the sheet, 0 in a gap; lumps shrink toward a gap's edge.
+			var fltFull := smoothstep(0.0, 0.22, fltThere - (1.0 - resData.fltCoverage) * 0.9)
+			var fltSize := resRng.randf_range(0.6, 1.15) * lerpf(0.45, 1.0, fltFull)
+			if fltFull <= 0.02:
+				continue
+			var fltRise := _read_map(imgHeight, vc2Pos / resData.fltTileSize)
+			var fltBase := resData.fltCumulusBase + fltRise * resData.fltCumulusBaseVariation
+			var fltHalfHeight := lerpf(140.0, 380.0, fltRise) * resRng.randf_range(0.7, 1.35) * lerpf(0.6, 1.0, fltFull)
+			_splat_sphere(resData, fltFieldArray, Vector4(vc2Pos.x, fltBase + fltHalfHeight * 0.45, vc2Pos.y, fltSize * fltCell), fltBase, fltHalfHeight)
+			intLumps += 1
+			# Smaller lumps on top and around, so the sheet is not all one size.
+			for intSmall in resRng.randi_range(1, 4):
+				var vc2Side := vc2Pos + Vector2.from_angle(resRng.randf() * TAU) * fltCell * resRng.randf_range(0.2, 0.65)
+				var fltSmall := fltSize * resRng.randf_range(0.28, 0.55)
+				_splat_sphere(resData, fltFieldArray, Vector4(vc2Side.x, fltBase + fltHalfHeight * resRng.randf_range(0.4, 1.05), vc2Side.y, fltSmall * fltCell), fltBase, fltHalfHeight * resRng.randf_range(0.5, 0.85))
+				intLumps += 1
+		_set_progress("Laying the cloud sheet", float(intZ) / intCells)
+		await _maybe_yield()
+	print("[WebClouds]   sheet of %d lumps" % intLumps)
+
+
+# --- Altocumulus: small flat puffs in wavy rows, gathered in patches.
+
+func _lay_puff_rows(resData: WebCloudData, fltFieldArray: PackedFloat32Array) -> void:
+	_set_progress("Laying the puffs", 0.0, true)
+	var resRng := RandomNumberGenerator.new()
+	resRng.seed = resData.intSeed
+	var imgPatches := _gap_map(resData.intSeed + 31, 0.018)
+	var intRows := roundi(resData.fltTileSize / 400.0)
+	var intPerRow := roundi(resData.fltTileSize / 310.0)
+	var intPuffs := 0
+	for intRow in intRows:
+		for intPuff in intPerRow:
+			var vc2Share := Vector2((intPuff + 0.5 * (intRow % 2) + resRng.randf_range(-0.45, 0.45)) / intPerRow, (intRow + resRng.randf_range(-0.3, 0.3)) / intRows)
+			# Rows bend; whole waves per tile, so they still join up at its edge.
+			vc2Share.y += 0.022 * sin(vc2Share.x * TAU * 2.0 + 1.0) + 0.012 * sin(vc2Share.x * TAU * 5.0)
+			var fltThere := _read_map(imgPatches, vc2Share)
+			var fltFull := smoothstep(0.0, 0.3, fltThere - (1.0 - resData.fltCoverage))
+			if fltFull <= 0.03:
+				continue
+			var vc2Pos := vc2Share * resData.fltTileSize
+			var fltR := lerpf(130.0, 290.0, pow(resRng.randf(), 1.6)) * lerpf(0.55, 1.0, fltFull)
+			var fltHalfHeight := fltR * resRng.randf_range(0.5, 0.68)
+			var fltBase := resData.fltCumulusBase + resRng.randf() * resData.fltCumulusBaseVariation
+			_splat_sphere(resData, fltFieldArray, Vector4(vc2Pos.x, fltBase + fltHalfHeight * 0.6, vc2Pos.y, fltR), fltBase, fltHalfHeight)
+			intPuffs += 1
+			# A lump or two beside it, so no puff is a plain ball.
+			for intLump in resRng.randi_range(1, 2):
+				var vc2Side := vc2Pos + Vector2.from_angle(resRng.randf() * TAU) * fltR * 0.7
+				_splat_sphere(resData, fltFieldArray, Vector4(vc2Side.x, fltBase + fltHalfHeight * resRng.randf_range(0.5, 0.95), vc2Side.y, fltR * resRng.randf_range(0.45, 0.75)), fltBase, fltHalfHeight * 0.75)
+		_set_progress("Laying the puffs", float(intRow) / intRows)
+		await _maybe_yield()
+	print("[WebClouds]   %d puffs in %d rows" % [intPuffs, intRows])
+
+
+## Seamless 0..1 map that says where a layer is thick, thin or missing.
+func _gap_map(intMapSeed: int, fltFrequency: float) -> Image:
+	var resNoise := FastNoiseLite.new()
+	resNoise.seed = intMapSeed
+	resNoise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	resNoise.frequency = fltFrequency
+	resNoise.fractal_octaves = 3
+	return resNoise.get_seamless_image(128, 128)
+
+
+func _read_map(imgMap: Image, vc2Share: Vector2) -> float:
+	return imgMap.get_pixel(int(fposmod(vc2Share.x, 1.0) * 127.99), int(fposmod(vc2Share.y, 1.0) * 127.99)).r
+
+
+## Adds one round blob: xyz = centre, w = radius. fltHalfHeight squashes it
+## (0 = a ball). Nothing grows below fltBaseY.
+func _splat_sphere(resData: WebCloudData, fltFieldArray: PackedFloat32Array, vc4Sphere: Vector4, fltBaseY: float, fltHalfHeight: float = 0.0) -> void:
 	var vc3Voxel := resData.get_voxel_size()
 	var fltR := vc4Sphere.w
 	var intX0 := floori((vc4Sphere.x - fltR) / vc3Voxel.x)
 	var intX1 := ceili((vc4Sphere.x + fltR) / vc3Voxel.x)
 	var intZ0 := floori((vc4Sphere.z - fltR) / vc3Voxel.z)
 	var intZ1 := ceili((vc4Sphere.z + fltR) / vc3Voxel.z)
-	var intY0 := maxi(floori((maxf(vc4Sphere.y - fltR, fltBaseY) - resData.fltCloudBottom) / vc3Voxel.y), 0)
-	var intY1 := mini(ceili((vc4Sphere.y + fltR - resData.fltCloudBottom) / vc3Voxel.y), resData.intSizeY - 1)
+	var fltTall := fltHalfHeight if fltHalfHeight > 0.0 else fltR
+	var fltSquash := fltR / fltTall
+	var intY0 := maxi(floori((maxf(vc4Sphere.y - fltTall, fltBaseY) - resData.fltCloudBottom) / vc3Voxel.y), 0)
+	var intY1 := mini(ceili((vc4Sphere.y + fltTall - resData.fltCloudBottom) / vc3Voxel.y), resData.intSizeY - 1)
 	var fltInvR := 1.0 / fltR
 	for intZ in range(intZ0, intZ1 + 1):
 		var fltDz := (intZ + 0.5) * vc3Voxel.z - vc4Sphere.z
@@ -271,7 +365,7 @@ func _splat_sphere(resData: WebCloudData, fltFieldArray: PackedFloat32Array, vc4
 			var fltY := resData.fltCloudBottom + (intY + 0.5) * vc3Voxel.y
 			if fltY < fltBaseY:
 				continue
-			var fltDy := fltY - vc4Sphere.y
+			var fltDy := (fltY - vc4Sphere.y) * fltSquash
 			# Flat cloud base: fade in over one voxel above the base height.
 			var fltBaseFade := minf((fltY - fltBaseY) / vc3Voxel.y, 1.0)
 			var intRow := (intZw * resData.intSizeY + intY) * resData.intSizeX

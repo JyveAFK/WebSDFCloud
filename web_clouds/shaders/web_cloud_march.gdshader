@@ -79,6 +79,8 @@ uniform float fltAnimeDensity = 0.10;      // density where a puff's surface is
 // March
 uniform int intMaxSteps = 96;
 uniform int intLightSteps = 5;
+// Size of the clouds against ordinary cumulus, for shading them: 1 = the same.
+uniform float fltShadeScale = 1.0;
 uniform float fltStepBase = 70.0;         // metres, near the camera
 uniform float fltStepGrowth = 0.00005;    // step grows with distance
 uniform float fltMaxDistance = 45000.0;
@@ -168,7 +170,7 @@ float light_extinction(vec3 vc3Q) {
 float sun_optical_depth(vec3 vc3P) {
 	float fltOptical = 0.0;
 	float fltT = 0.0;
-	float fltStep = 90.0;
+	float fltStep = 90.0 * fltShadeScale;
 	for (int intI = 0; intI < 8; intI++) {
 		if (intI >= intLightSteps) {
 			break;
@@ -222,7 +224,7 @@ vec2 puff_density(vec3 vc3P) {
 
 // Colour of an anime puff where the ray meets its surface.
 vec3 anime_shade(vec3 vc3P, vec3 vc3Rd, float fltT, float fltDustShare) {
-	float fltE = 80.0 + fltT * 0.012;  // calmer tones far away
+	float fltE = 80.0 * fltShadeScale + fltT * 0.012 * fltShadeScale;  // calmer tones far away
 	const vec2 vc2K = vec2(1.0, -1.0);
 	vec3 vc3N = -(vc2K.xyy * puff_density(vc3P + vc2K.xyy * fltE).x + vc2K.yyx * puff_density(vc3P + vc2K.yyx * fltE).x
 		+ vc2K.yxy * puff_density(vc3P + vc2K.yxy * fltE).x + vc2K.xxx * puff_density(vc3P + vc2K.xxx * fltE).x);
@@ -232,7 +234,7 @@ vec3 anime_shade(vec3 vc3P, vec3 vc3Rd, float fltT, float fltDustShare) {
 	vec3 vc3Right = matCamBasis[0];
 	vec3 vc3Back = matCamBasis[2];
 	vec3 vc3Key = normalize(vc3SunDir + (vc3Right * 0.6 - vc3Back * 0.6) * max(dot(vc3SunDir, vc3Back), 0.0));
-	float fltShade = exp(-sun_optical_depth(vc3P + vc3N * 60.0) * 0.12);
+	float fltShade = exp(-sun_optical_depth(vc3P + vc3N * 60.0 * fltShadeScale) * 0.12);
 	float fltTone = (dot(vc3N, vc3Key) * 0.5 + 0.5) * mix(0.55, 1.0, fltShade);
 	float fltSoft = 0.015;
 	// Squared: light picks up the dust colour at every bounce, as in the soft style.
@@ -482,7 +484,7 @@ void fragment() {
 					float fltLayerHeight = clamp((vc3P.y - fltCloudBottom) / (fltCloudTop - fltCloudBottom), 0.0, 1.0);
 					float fltDustHeight = clamp((vc3Local.y - vc3FrontBoxMin.y) / vc3FrontBoxSize.y, 0.0, 1.0);
 					float fltHeight = mix(fltLayerHeight, fltDustHeight, fltDustShare);
-					float fltAmbientOcclusion = exp(min(min(vc2S.x, vc3F.z), 0.0) / mix(900.0, 350.0, fltDustShare));
+					float fltAmbientOcclusion = exp(min(min(vc2S.x, vc3F.z), 0.0) / mix(900.0 * fltShadeScale, 350.0, fltDustShare));
 					vec3 vc3Ambient = vc3Albedo * mix(vc3AmbientBottom, vc3AmbientTop, sqrt(fltHeight)) * mix(0.35, 1.0, fltAmbientOcclusion);
 					vec3 vc3Scatter = vc3SunColor * vc3Sun + vc3Ambient;
 					// Energy-conserving integration over the step.
