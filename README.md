@@ -184,8 +184,13 @@ How it works: each release works out how far every cell is from the source *goin
 distance minus how far the gas has spread is a distance field, so spreading only changes one number per
 release. It spreads by volume, so gas goes further in narrow streets.
 
-Limits: 8 releases at once (a ninth replaces the oldest), one release takes 0.1 to 0.2 s of work spread
-over frames, walls should be at least half a cell (0.38 m) thick, and gas stops at the edge of the box.
+Limits: 8 releases at once (a ninth replaces the oldest), each release is worked out just before
+it shows (well under 0.1 s, longer on slow machines), walls should be at least half a cell (0.38 m) thick, and gas stops at the edge of the box.
+
+Speed: where there are threads, a release is worked out in the background and costs the game almost
+nothing. Web builds without threads do it a little every frame instead (`fltBudgetMsec`, 3 ms), one
+release after another. The gas and trail shaders are compiled while the field gets ready, so keep a
+loading screen up until `field_ready`: a camera must be active for that to work.
 
 ### Ships and explosions push clouds and gas aside (`web_shared/WebPusher.gd`)
 
