@@ -102,6 +102,24 @@ func _build_trail() -> void:
 	_nodTrail.global_transform = Transform3D.IDENTITY
 
 
+## A canister and trail too small to see, for WebGasField to draw once so their
+## shaders are compiled before the first throw. The caller frees it.
+static func make_speck(nodParent: Node, vc3ScenePos: Vector3) -> WebGasCanister:
+	var nodSpeck := WebGasCanister.new()
+	nodSpeck.name = "WarmUp"
+	nodSpeck.freeze = true
+	nodSpeck.collision_layer = 0
+	nodSpeck.collision_mask = 0
+	nodSpeck.process_mode = Node.PROCESS_MODE_DISABLED
+	nodParent.add_child(nodSpeck)
+	nodSpeck.global_position = vc3ScenePos
+	for nodChild in nodSpeck.find_children("*", "MeshInstance3D", false, false):
+		(nodChild as MeshInstance3D).scale = Vector3.ONE * 0.002
+	nodSpeck._nodTrail.multimesh.set_instance_transform(0, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 0.001), vc3ScenePos))
+	nodSpeck._nodTrail.multimesh.visible_instance_count = 1
+	return nodSpeck
+
+
 ## Send it off with a velocity (metres per second).
 func launch(vc3Velocity: Vector3) -> void:
 	linear_velocity = vc3Velocity

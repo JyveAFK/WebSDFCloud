@@ -70,11 +70,12 @@ vec3 pattern(vec3 vc3P, int intI) {
 	return ((vc3P - vc4SourceArray[intI].xyz) * vc4StateArray[intI].x - vc3Churn) / (fltPuffSize * 6.0) + float(intI) * 0.37;
 }
 
-float gas(vec3 vc3P) {
+// bolPush: is anything pushing gas near this ray? (see near_pusher)
+float gas(vec3 vc3P, bool bolPush) {
 	Push objPush = Push(vc3P, -1e9, 1.0, 1e9, 0.0);
 	int intI;
 	float fltD;
-	if (intPusherCount > 0) {
+	if (bolPush) {
 		objPush = push_at(vc3P);
 		if (objPush.fltNear <= 0.0) {
 			// Pushed gas still has to be able to get here: not through a wall.
@@ -102,12 +103,29 @@ float gas(vec3 vc3P) {
 		// Clearing: only the hearts of the puffs are left, and they shrink away.
 		fltD = max(fltD, (fltBroken * 1.29 - fltPuffs) * fltPuffSize * 0.4);
 	}
-	if (intPusherCount > 0) {
+	if (bolPush) {
 		// The wall of a hole is made of puffs as well.
 		fltD = push_distance(fltD, objPush);
 		fltD = max(fltD, objPush.fltHole + fltHeight * 0.6 * (0.7 - fltPuffs));
 	}
 	return fltD;
+}
+
+// Does a ray (up to fltEnd) pass through the reach of any pusher?
+bool near_pusher(vec3 vc3Ro, vec3 vc3Rd, float fltEnd) {
+	for (int intI = 0; intI < intMaxPushers; intI++) {
+		if (intI >= intPusherCount) {
+			break;
+		}
+		// A ball around the hole and its wake.
+		vec3 vc3Middle = (vc4PushHeadArray[intI].xyz + vc4PushTailArray[intI].xyz) * 0.5;
+		float fltBall = vc4PushHeadArray[intI].w * fltPushReach + distance(vc4PushHeadArray[intI].xyz, vc3Middle);
+		vec3 vc3To = vc3Middle - vc3Ro;
+		if (length(vc3To - vc3Rd * clamp(dot(vc3To, vc3Rd), 0.0, fltEnd)) < fltBall + 1.0) {
+			return true;
+		}
+	}
+	return false;
 }
 
 vec2 box_range(vec3 vc3Ro, vec3 vc3Rd) {
@@ -119,12 +137,12 @@ vec2 box_range(vec3 vc3Ro, vec3 vc3Rd) {
 	return vec2(max(max(vc3Lo.x, max(vc3Lo.y, vc3Lo.z)), 0.0), min(vc3Hi.x, min(vc3Hi.y, vc3Hi.z)));
 }
 
-vec3 shade(vec3 vc3P, vec3 vc3CameraRight, vec3 vc3CameraBack, float fltPixel) {
+vec3 shade(vec3 vc3P, vec3 vc3CameraRight, vec3 vc3CameraBack, float fltPixel, bool bolPush) {
 	// Four taps give the surface direction; wider ones give calmer flat tones.
 	float fltE = (intStyle == 0 ? 0.16 : (intStyle == 1 ? 0.10 : 0.35)) + fltPixel * 0.7;
 	const vec2 vc2K = vec2(1.0, -1.0);
-	vec3 vc3N = normalize(vc2K.xyy * gas(vc3P + vc2K.xyy * fltE) + vc2K.yyx * gas(vc3P + vc2K.yyx * fltE)
-		+ vc2K.yxy * gas(vc3P + vc2K.yxy * fltE) + vc2K.xxx * gas(vc3P + vc2K.xxx * fltE));
+	vec3 vc3N = normalize(vc2K.xyy * gas(vc3P + vc2K.xyy * fltE, bolPush) + vc2K.yyx * gas(vc3P + vc2K.yyx * fltE, bolPush)
+		+ vc2K.yxy * gas(vc3P + vc2K.yxy * fltE, bolPush) + vc2K.xxx * gas(vc3P + vc2K.xxx * fltE, bolPush));
 	// Flat tones need light from the side to show form, so when the sun is behind
 	// the camera the painted light slides round, the way an animator would cheat it.
 	bool bolCel = intStyle == 0;
@@ -135,8 +153,8 @@ vec3 shade(vec3 vc3P, vec3 vc3CameraRight, vec3 vc3CameraBack, float fltPixel) {
 	}
 	float fltSun = dot(vc3N, vc3Key) * 0.5 + 0.5;
 	// Neighbouring puffs: folds between them, and puffs in the way of the light.
-	float fltFold = clamp(gas(vc3P + vc3N * 0.5) / 0.5, 0.0, 1.0);
-	float fltBlocked = clamp(gas(vc3P + vc3Key * 1.2) / 0.8 + 0.4, 0.0, 1.0);
+	float fltFold = clamp(gas(vc3P + vc3N * 0.5, bolPush) / 0.5, 0.0, 1.0);
+	float fltBlocked = clamp(gas(vc3P + vc3Key * 1.2, bolPush) / 0.8 + 0.4, 0.0, 1.0);
 	float fltTone = fltSun * mix(0.5, 1.0, fltBlocked) * mix(0.55, 1.0, fltFold);
 	if (bolCel) {
 		float fltSoft = 0.012 + fltPixel * 0.15;
@@ -144,11 +162,11 @@ vec3 shade(vec3 vc3P, vec3 vc3CameraRight, vec3 vc3CameraBack, float fltPixel) {
 		vc3C = mix(vc3C, vc3ColorLit, smoothstep(0.62 - fltSoft, 0.62 + fltSoft, fltTone));
 		// Ink where two puffs meet: just off the surface there is still gas.
 		float fltReach = 0.10 + fltPixel * fltLineWidth;
-		float fltGap = (gas(vc3P + vc3N * fltReach) - gas(vc3P)) / fltReach;
+		float fltGap = (gas(vc3P + vc3N * fltReach, bolPush) - gas(vc3P, bolPush)) / fltReach;
 		float fltInk = 1.0 - smoothstep(0.10, 0.28, fltGap);
 		// And along the crease between puffs, fading out where the light floods it.
 		int intI;
-		if (intPusherCount > 0) {
+		if (bolPush) {
 			vc3P = push_at(vc3P).vc3From;
 		}
 		front(vc3P, intI);
@@ -184,6 +202,7 @@ void fragment() {
 	vec2 vc2Range = box_range(vc3Ro, vc3Rd);
 	float fltEnd = min(vc2Range.y, fltScene);
 	float fltT = vc2Range.x;
+	bool bolPush = intPusherCount > 0 && near_pusher(vc3Ro, vc3Rd, fltEnd);
 	// Size of one pixel at distance 1 (Compatibility flips the projection, hence abs).
 	float fltPixelScale = 2.0 / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
 
@@ -199,7 +218,7 @@ void fragment() {
 
 	if (vc2Range.x < fltEnd) {
 		// Camera inside the gas: thick haze until the ray leaves it.
-		if (vc2Range.x <= 0.0 && gas(vc3Ro) < 0.0) {
+		if (vc2Range.x <= 0.0 && gas(vc3Ro, bolPush) < 0.0) {
 			float fltInside = 0.0;
 			for (int intI = 0; intI < 24; intI++) {
 				float fltStep = fltVisibility * 0.2;
@@ -207,7 +226,7 @@ void fragment() {
 				if (fltT >= fltEnd || fltInside > fltVisibility * 4.0) {
 					break;
 				}
-				if (gas(vc3Ro + vc3Rd * fltT) > 0.0) {
+				if (gas(vc3Ro + vc3Rd * fltT, bolPush) > 0.0) {
 					break;
 				}
 				fltInside += fltStep;
@@ -230,14 +249,14 @@ void fragment() {
 						break;
 					}
 					float fltPixel = fltT * fltPixelScale;
-					float fltD = gas(vc3Ro + vc3Rd * fltT);
+					float fltD = gas(vc3Ro + vc3Rd * fltT, bolPush);
 					if (fltD < max(0.004, fltPixel * 0.4)) {
 						bolHit = true;
 						// The step may have gone a little deep: home in on the surface.
 						float fltOut = fltLastT;
 						for (int intJ = 0; intJ < 5 && fltD < 0.0; intJ++) {
 							float fltMid = (fltOut + fltT) * 0.5;
-							if (gas(vc3Ro + vc3Rd * fltMid) < 0.0) {
+							if (gas(vc3Ro + vc3Rd * fltMid, bolPush) < 0.0) {
 								fltT = fltMid;
 							} else {
 								fltOut = fltMid;
@@ -279,11 +298,11 @@ void fragment() {
 						if (fltAt > fltEnd) {
 							break;
 						}
-						fltThick += fltStep * clamp(-gas(vc3Ro + vc3Rd * fltAt) / (fltStep * 2.0), 0.0, 1.0);
+						fltThick += fltStep * clamp(-gas(vc3Ro + vc3Rd * fltAt, bolPush) / (fltStep * 2.0), 0.0, 1.0);
 					}
 					fltSolid *= 1.0 - exp(-fltThick / (fltStep * 0.75));
 				}
-				vc3Color += fltClear * fltSolid * shade(vc3Ro + vc3Rd * fltT, INV_VIEW_MATRIX[0].xyz, INV_VIEW_MATRIX[2].xyz, fltPixel);
+				vc3Color += fltClear * fltSolid * shade(vc3Ro + vc3Rd * fltT, INV_VIEW_MATRIX[0].xyz, INV_VIEW_MATRIX[2].xyz, fltPixel, bolPush);
 				fltClear *= 1.0 - fltSolid;
 			}
 			if (!bolHit || bolDone || fltClear < 0.04 || intStep >= intMaxSteps) {
@@ -292,7 +311,7 @@ void fragment() {
 			// Out the other side of this puff.
 			for (int intI = 0; intI < 10; intI++) {
 				fltT += intStyle == 1 ? 0.2 : 0.5;
-				if (gas(vc3Ro + vc3Rd * fltT) > 0.02) {
+				if (gas(vc3Ro + vc3Rd * fltT, bolPush) > 0.02) {
 					break;
 				}
 			}
@@ -307,7 +326,7 @@ void fragment() {
 		for (int intI = 0; intI < 4; intI++) {
 			vec3 vc3Q = vc3S + vc3LightDir * (0.6 + float(intI) * 1.1);
 			if (all(greaterThan(vc3Q, vc3BoundsMin)) && all(lessThan(vc3Q, vc3BoundsMax))) {
-				fltDark = max(fltDark, 1.0 - smoothstep(-0.12, 0.12, gas(vc3Q)));
+				fltDark = max(fltDark, 1.0 - smoothstep(-0.12, 0.12, gas(vc3Q, intPusherCount > 0)));
 			}
 		}
 		fltClear *= 1.0 - fltDark * fltShadow;

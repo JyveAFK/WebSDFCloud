@@ -81,8 +81,11 @@ const fltFar := 1000.0
 @export_group("Quality")
 ## Most steps a ray may take. Lower is faster, with rougher edges far away.
 @export_range(24, 160) var intMaxSteps: int = 96
-## Milliseconds per frame spent on finding solid cells and on spreading.
+## Milliseconds per frame spent on finding solid cells, and on spreading when
+## that cannot run in the background (web builds without threads).
 @export var fltBudgetMsec: float = 3.0
+## Work out how gas spreads on a background thread, where there are threads.
+@export var bolUseThread: bool = true
 
 @export_group("Files")
 @export var resNoise: WebGasNoise = preload("res://web_gas/baked/web_gas_noise.res")
@@ -94,19 +97,26 @@ var vc3iCells: Vector3i
 var _intSolidArray := PackedByteArray()
 var _objReleaseArray: Array[Release] = []
 var _resTextureArray: Array[ImageTexture3D] = []
-var _bolDirtyArray: Array[bool] = [false, false]
 var _intBytesArray: Array[PackedByteArray] = []
 var _nodMesh: MeshInstance3D
 var _resMaterial: ShaderMaterial
 var _fltTime: float = 0.0
-var _fltUploadWait: float = 0.0
 var _intNextId: int = 1
 var _intScanId: int = 0
 ## Ships, vehicles and blasts moving the gas this frame.
 var _nodPusherArray: Array[WebPusher] = []
-## Neighbour steps: cell offset and cost in metres.
+## Neighbour steps: cell offset, the same as an index step, and cost in metres.
 var _vc3iStepArray: Array[Vector3i] = []
+var _intStepArray := PackedInt32Array()
 var _fltStepArray := PackedFloat32Array()
+## 1 = open air with 26 open neighbours: no checks needed there.
+var _intFreeArray := PackedByteArray()
+## Per channel, the cells its last release wrote, to be wiped for the next one.
+var _intTouchedArray: Array[PackedInt32Array] = []
+## The release being worked out. One at a time: it owns the texture bytes.
+var _objJob: Release
+var _intTask: int = -1
+var _bolWarming: bool = false
 
 
 ## One puff of gas being released into one texture channel.
@@ -116,21 +126,36 @@ class Release:
 	var vc3Source: Vector3          # field space
 	var fltAge: float = 0.0
 	var fltHoldSeconds: float = 20.0
-	var fltStrength: float = 1.0    # share of the full volume wanted, 0..1
 	var intWantedCells: int = 0
 	## Travel distance of every cell, fltFar if not reached.
 	var fltReachArray := PackedFloat32Array()
 	## Travel distances in the order cells were reached: how far N cells of gas go.
 	var fltOrderArray := PackedFloat32Array()
+	## The same as a smooth curve: share of the way in time -> metres of spread.
+	var fltCurveArray := PackedFloat32Array()
+	## Cells reached, in order.
+	var intReachedArray := PackedInt32Array()
 	## Cells waiting, in buckets of rising distance.
 	var intBucketArray: Array[PackedInt32Array] = []
 	var intBucket: int = 0
+	var intInBucket: int = 0
+	## How far the work is: WIPE .. DONE, and the place within that stage.
+	var intStage: int = 0
+	var intPlace: int = 0
+	var intSolidArray := PackedInt32Array()
+	var resSliceArray: Array[Image] = []
 	var intWorkUsec: int = 0
+	## Ended before it was worked out.
+	var bolCancel: bool = false
+	## Worked out, uploaded and visible.
 	var bolSpreadDone: bool = false
 	var fltSpread: float = 0.0
 	var fltBroken: float = 0.0
 	var vc3iLow: Vector3i
 	var vc3iHigh: Vector3i
+
+
+enum Stage { WIPE, SPREAD, EDGES, WALLS, WALLS_DEEP, SLICES, DONE }
 
 
 func _ready() -> void:
@@ -139,6 +164,10 @@ func _ready() -> void:
 	_build_steps()
 	_build_mesh()
 	rescan()
+
+
+func _exit_tree() -> void:
+	_stop_job()
 
 
 func _build_steps() -> void:
@@ -184,6 +213,7 @@ func rescan() -> void:
 	_intScanId += 1
 	var intScan := _intScanId
 	clear_all()
+	_stop_job()
 	vc3iCells = Vector3i((vc3Size / fltCellSize).ceil())
 	_intSolidArray = PackedByteArray()
 	_intSolidArray.resize(vc3iCells.x * vc3iCells.y * vc3iCells.z)
@@ -210,7 +240,11 @@ func rescan() -> void:
 					if intScan != _intScanId:
 						return
 					intFrameStart = Time.get_ticks_usec()
+	_find_free_cells()
 	_make_textures()
+	await _warm_up()
+	if intScan != _intScanId:
+		return
 	bolReady = true
 	print("[WebGas] Field ready: %.1f%% solid, %d ms" % [100.0 * _intSolidArray.count(1) / _intSolidArray.size(), Time.get_ticks_msec() - intStart])
 	scan_progress.emit(1.0)
@@ -247,14 +281,64 @@ func _scan_box(vc3iLow: Vector3i, intSize: int) -> void:
 		_scan_box(vc3iLow + Vector3i(intCorner & 1, (intCorner >> 1) & 1, intCorner >> 2) * intHalf, intHalf)
 
 
+## Mark the open cells that need no checks: no wall and no edge beside them.
+func _find_free_cells() -> void:
+	_intStepArray.clear()
+	for vc3iStep in _vc3iStepArray:
+		_intStepArray.append((vc3iStep.z * vc3iCells.y + vc3iStep.y) * vc3iCells.x + vc3iStep.x)
+	_intFreeArray.resize(_intSolidArray.size())
+	_intFreeArray.fill(0)
+	for intZ in range(1, vc3iCells.z - 1):
+		for intY in range(1, vc3iCells.y - 1):
+			var intRow := (intZ * vc3iCells.y + intY) * vc3iCells.x
+			for intX in range(intRow + 1, intRow + vc3iCells.x - 1):
+				_intFreeArray[intX] = 1
+	var intSolid := _intSolidArray.find(1)
+	while intSolid >= 0:
+		for intStep in _intStepArray:
+			var intNext := intSolid + intStep
+			if intNext >= 0 and intNext < _intFreeArray.size():
+				_intFreeArray[intNext] = 0
+		_intFreeArray[intSolid] = 0
+		intSolid = _intSolidArray.find(1, intSolid + 1)
+
+
+## Draw one speck of gas and of canister trail in front of the camera, so their
+## shaders are compiled now and not when the first canister goes off.
+func _warm_up() -> void:
+	var nodCamera := get_viewport().get_camera_3d()
+	if nodCamera == null or not is_visible_in_tree():
+		return
+	var vc3Spot := nodCamera.global_position - nodCamera.global_transform.basis.z * maxf(nodCamera.near * 2.0, 0.5)
+	var nodCanister := WebGasCanister.make_speck(self, vc3Spot)
+	_update_shader()
+	_bolWarming = true
+	(_nodMesh.mesh as BoxMesh).size = Vector3.ONE * 0.002
+	_nodMesh.global_position = vc3Spot
+	_nodMesh.visible = true
+	_resMaterial.set_shader_parameter("intReleaseCount", 0)
+	for intFrame in 3:
+		await get_tree().process_frame
+	_bolWarming = false
+	_nodMesh.visible = false
+	nodCanister.queue_free()
+	print("[WebGas] Shaders warmed up")
+
+
 func _make_textures() -> void:
 	_resTextureArray.clear()
 	_intBytesArray.clear()
+	_intTouchedArray.clear()
+	_intTouchedArray.resize(intMaxReleases)
 	for intTexture in 2:
 		var intByteArray := PackedByteArray()
 		intByteArray.resize(_intSolidArray.size() * 8)
-		for intHalf in _intSolidArray.size() * 4:
-			intByteArray.encode_half(intHalf * 2, fltFar)
+		# One value, then doubled until the array is full.
+		intByteArray.encode_half(0, fltFar)
+		intByteArray = intByteArray.slice(0, 2)
+		while intByteArray.size() < _intSolidArray.size() * 8:
+			intByteArray.append_array(intByteArray)
+		intByteArray.resize(_intSolidArray.size() * 8)
 		_intBytesArray.append(intByteArray)
 		var resTexture := ImageTexture3D.new()
 		resTexture.create(Image.FORMAT_RGBAH, vc3iCells.x, vc3iCells.y, vc3iCells.z, false, _get_slices(intTexture))
@@ -296,7 +380,8 @@ func release(vc3ScenePos: Vector3, fltVolume: float = 1200.0, fltHoldSeconds: fl
 		objRelease.intChannel += 1
 	objRelease.vc3Source = (Vector3(vc3iCell) + Vector3.ONE * 0.5) * fltCellSize
 	objRelease.fltHoldSeconds = fltHoldSeconds
-	objRelease.intWantedCells = maxi(int(fltVolume / pow(fltCellSize, 3.0)), 8)
+	# The puffs stand proud of the front and make up the rest.
+	objRelease.intWantedCells = maxi(int(fltVolume * 0.75 / pow(fltCellSize, 3.0)), 8)
 	objRelease.fltReachArray.resize(_intSolidArray.size())
 	objRelease.fltReachArray.fill(fltFar)
 	var intIndex := _get_index(vc3iCell)
@@ -328,6 +413,7 @@ func get_release_count() -> int:
 
 func _end_release(objRelease: Release) -> void:
 	_objReleaseArray.erase(objRelease)
+	objRelease.bolCancel = true
 	release_ended.emit(objRelease.intId)
 
 
@@ -348,66 +434,213 @@ func _find_open_cell(vc3iCell: Vector3i) -> Vector3i:
 	return Vector3i(-1, -1, -1)
 
 
+# ---------------------------------------------------------------------------
+# Working out a release: on a background thread, or a slice every frame
+# ---------------------------------------------------------------------------
+
+## Do some of the work, until intDeadlineUsec. Returns true once all is done.
+## Touches nothing but the release and the texture bytes, so it can run on a
+## thread; _objJob makes sure there is only one at a time.
+func _work(objRelease: Release, intDeadlineUsec: int) -> bool:
+	var intStart := Time.get_ticks_usec()
+	while objRelease.intStage != Stage.DONE and Time.get_ticks_usec() < intDeadlineUsec:
+		if objRelease.bolCancel and objRelease.intStage != Stage.DONE:
+			# Remember what was written, so the next one wipes it.
+			_intTouchedArray[objRelease.intChannel].append_array(objRelease.intReachedArray)
+			_intTouchedArray[objRelease.intChannel].append_array(objRelease.intSolidArray)
+			objRelease.intStage = Stage.DONE
+			break
+		var bolStageDone := false
+		match objRelease.intStage:
+			Stage.WIPE:
+				bolStageDone = _wipe_channel(objRelease)
+			Stage.SPREAD:
+				bolStageDone = _spread(objRelease, intDeadlineUsec)
+			Stage.EDGES:
+				bolStageDone = _find_walls(objRelease)
+			Stage.WALLS:
+				bolStageDone = _fill_walls(objRelease)
+			Stage.WALLS_DEEP:
+				bolStageDone = _fill_walls_deeper(objRelease)
+			Stage.SLICES:
+				bolStageDone = _cut_slices(objRelease)
+		if bolStageDone:
+			objRelease.intStage += 1
+			objRelease.intPlace = 0
+	objRelease.intWorkUsec += Time.get_ticks_usec() - intStart
+	return objRelease.intStage == Stage.DONE
+
+
+## Wait for the thread, if it is busy, and drop what it was doing.
+func _stop_job() -> void:
+	if _objJob != null:
+		_objJob.bolCancel = true
+	if _intTask >= 0:
+		WorkerThreadPool.wait_for_task_completion(_intTask)
+		_intTask = -1
+	_objJob = null
+
+
+func _can_use_thread() -> bool:
+	return bolUseThread and not OS.has_feature("nothreads") and not (OS.has_feature("web") and not OS.has_feature("threads"))
+
+
+## Cells handled between two looks at the clock.
+const intChunk := 256
+
+
+func _wipe_channel(objRelease: Release) -> bool:
+	var intTexture := objRelease.intChannel / 4
+	var intOffset := (objRelease.intChannel % 4) * 2
+	var intByteArray := _intBytesArray[intTexture]
+	_intBytesArray[intTexture] = PackedByteArray()  # no copy while it is edited
+	var intCellArray := _intTouchedArray[objRelease.intChannel]
+	var intEnd := mini(objRelease.intPlace + intChunk * 8, intCellArray.size())
+	for intPlace in range(objRelease.intPlace, intEnd):
+		intByteArray.encode_half(intCellArray[intPlace] * 8 + intOffset, fltFar)
+	_intBytesArray[intTexture] = intByteArray
+	objRelease.intPlace = intEnd
+	if intEnd < intCellArray.size():
+		return false
+	_intTouchedArray[objRelease.intChannel] = PackedInt32Array()
+	return true
+
+
 ## Work outward from the source, nearest cells first (Dijkstra with buckets one
 ## third of a cell wide), until the wanted volume and a margin are reached.
-func _spread(objRelease: Release, intDeadlineUsec: int) -> void:
+func _spread(objRelease: Release, intDeadlineUsec: int) -> bool:
 	var fltBucketSize := fltCellSize / 3.0
 	var fltReachArray := objRelease.fltReachArray
 	objRelease.fltReachArray = PackedFloat32Array()  # no copy while it is edited
+	var intTexture := objRelease.intChannel / 4
+	var intOffset := (objRelease.intChannel % 4) * 2
+	var intByteArray := _intBytesArray[intTexture]
+	_intBytesArray[intTexture] = PackedByteArray()
 	# Puffs stand proud of the front, so distances are needed well beyond it.
 	var fltMargin := fltPuffHeight * 3.0 + fltCellSize * 2.0
 	var intCx := vc3iCells.x
 	var intCy := vc3iCells.y
 	var intCxy := intCx * intCy
-	while objRelease.intBucket < objRelease.intBucketArray.size():
+	var bolDone := false
+	var bolPause := false
+	while objRelease.intBucket < objRelease.intBucketArray.size() and not bolPause:
 		var intCellArray := objRelease.intBucketArray[objRelease.intBucket]
-		for intIndex in intCellArray:
+		var intEnd := intCellArray.size()
+		while objRelease.intInBucket < intEnd:
+			if objRelease.intInBucket % 64 == 63 and (Time.get_ticks_usec() > intDeadlineUsec or objRelease.bolCancel):
+				bolPause = true  # after this cell, so there is always some progress
+			var intIndex := intCellArray[objRelease.intInBucket]
+			objRelease.intInBucket += 1
 			var fltHere := fltReachArray[intIndex]
-			if int(fltHere / fltBucketSize) != objRelease.intBucket:
-				continue  # reached by a shorter way since
-			objRelease.fltOrderArray.append(fltHere)
-			var intX := intIndex % intCx
-			var intY := (intIndex / intCx) % intCy
-			var intZ := intIndex / intCxy
-			objRelease.vc3iLow = objRelease.vc3iLow.min(Vector3i(intX, intY, intZ))
-			objRelease.vc3iHigh = objRelease.vc3iHigh.max(Vector3i(intX, intY, intZ))
-			for intStep in 26:
-				var vc3iStep := _vc3iStepArray[intStep]
-				var intNx := intX + vc3iStep.x
-				var intNy := intY + vc3iStep.y
-				var intNz := intZ + vc3iStep.z
-				if intNx < 0 or intNy < 0 or intNz < 0 or intNx >= intCx or intNy >= intCy or intNz >= vc3iCells.z:
-					continue
-				var intNext := intNz * intCxy + intNy * intCx + intNx
-				var fltNext := fltHere + _fltStepArray[intStep]
-				if fltNext >= fltReachArray[intNext] or _intSolidArray[intNext] == 1:
-					continue
-				# No squeezing diagonally between two solid cells.
-				if vc3iStep.x != 0 and _intSolidArray[intIndex + vc3iStep.x] == 1:
-					continue
-				if vc3iStep.y != 0 and _intSolidArray[intIndex + vc3iStep.y * intCx] == 1:
-					continue
-				if vc3iStep.z != 0 and _intSolidArray[intIndex + vc3iStep.z * intCxy] == 1:
-					continue
-				fltReachArray[intNext] = fltNext
-				var intBucket := int(fltNext / fltBucketSize)
-				while objRelease.intBucketArray.size() <= intBucket:
-					objRelease.intBucketArray.append(PackedInt32Array())
-				objRelease.intBucketArray[intBucket].append(intNext)
+			# Not if it was reached by a shorter way since, or is done already.
+			if int(fltHere / fltBucketSize) == objRelease.intBucket and intByteArray.decode_half(intIndex * 8 + intOffset) >= fltFar - 1.0:
+				objRelease.fltOrderArray.append(fltHere)
+				objRelease.intReachedArray.append(intIndex)
+				intByteArray.encode_half(intIndex * 8 + intOffset, fltHere)
+				if _intFreeArray[intIndex] == 1:
+					# Open air all round, which is most of it: no checks.
+					for intStep in 26:
+						var intNext := intIndex + _intStepArray[intStep]
+						var fltNext := fltHere + _fltStepArray[intStep]
+						if fltNext < fltReachArray[intNext]:
+							fltReachArray[intNext] = fltNext
+							var intBucket := int(fltNext / fltBucketSize)
+							while objRelease.intBucketArray.size() <= intBucket:
+								objRelease.intBucketArray.append(PackedInt32Array())
+							objRelease.intBucketArray[intBucket].append(intNext)
+				else:
+					var vc3iHere := Vector3i(intIndex % intCx, (intIndex / intCx) % intCy, intIndex / intCxy)
+					for intStep in 26:
+						var vc3iStep := _vc3iStepArray[intStep]
+						if not _is_inside(vc3iHere + vc3iStep):
+							continue
+						var intNext := intIndex + _intStepArray[intStep]
+						var fltNext := fltHere + _fltStepArray[intStep]
+						if fltNext >= fltReachArray[intNext] or _intSolidArray[intNext] == 1:
+							continue
+						# No squeezing diagonally between two solid cells.
+						if vc3iStep.x != 0 and _intSolidArray[intIndex + vc3iStep.x] == 1:
+							continue
+						if vc3iStep.y != 0 and _intSolidArray[intIndex + vc3iStep.y * intCx] == 1:
+							continue
+						if vc3iStep.z != 0 and _intSolidArray[intIndex + vc3iStep.z * intCxy] == 1:
+							continue
+						fltReachArray[intNext] = fltNext
+						var intBucket := int(fltNext / fltBucketSize)
+						while objRelease.intBucketArray.size() <= intBucket:
+							objRelease.intBucketArray.append(PackedInt32Array())
+						objRelease.intBucketArray[intBucket].append(intNext)
+			if bolPause:
+				break
+		if objRelease.intInBucket < intEnd:
+			break
+		objRelease.intInBucket = 0
 		objRelease.intBucket += 1
 		if objRelease.fltOrderArray.size() >= objRelease.intWantedCells and objRelease.intBucket * fltBucketSize > objRelease.fltOrderArray[objRelease.intWantedCells - 1] + fltMargin:
+			bolDone = true
 			break
-		if Time.get_ticks_usec() > intDeadlineUsec:
-			objRelease.fltReachArray = fltReachArray
-			return
+	if objRelease.intBucket >= objRelease.intBucketArray.size():
+		bolDone = true  # everywhere it can get to
 	objRelease.fltReachArray = fltReachArray
-	objRelease.bolSpreadDone = true
-	objRelease.intBucketArray.clear()
+	_intBytesArray[intTexture] = intByteArray
+	if bolDone:
+		_make_curve(objRelease)
+		objRelease.intBucketArray.clear()
+	return bolDone
 
 
-## Copy a release into its texture channel. Solid cells take a value from the
-## open cells beside them, so gas touches walls instead of stopping short.
-func _write_channel(objRelease: Release) -> void:
+## Distances rise in steps from ring of cells to ring of cells. Read directly,
+## the gas would stand still and jump; this makes one smooth curve of them.
+func _make_curve(objRelease: Release) -> void:
+	const intPoints := 64
+	var fltLast := minf(objRelease.intWantedCells, objRelease.fltOrderArray.size() - 1.0)
+	var fltCurveArray := PackedFloat32Array()
+	for intPoint in intPoints + 1:
+		# Even steps of radius rather than of volume, about.
+		var fltCells := fltLast * pow(float(intPoint) / intPoints, 3.0)
+		# The first cells come in lumps; a ball of the same volume does not.
+		var fltBall := pow(fltCells * pow(fltCellSize, 3.0) * 0.64, 1.0 / 3.0)
+		fltCurveArray.append(maxf(lerpf(fltBall, objRelease.fltOrderArray[int(fltCells)], smoothstep(15.0, 150.0, fltCells)), fltBall * 0.5))
+	for intPass in 12:
+		var fltBeforeArray := fltCurveArray.duplicate()
+		for intPoint in range(1, intPoints):
+			fltCurveArray[intPoint] = (fltBeforeArray[intPoint - 1] + fltBeforeArray[intPoint] * 2.0 + fltBeforeArray[intPoint + 1]) * 0.25
+	objRelease.fltCurveArray = fltCurveArray
+
+
+## Spread in metres for a share 0..1 of the full volume.
+func _read_curve(objRelease: Release, fltShare: float) -> float:
+	var fltPoint := pow(clampf(fltShare, 0.0, 1.0), 1.0 / 3.0) * (objRelease.fltCurveArray.size() - 1)
+	var intPoint := mini(int(fltPoint), objRelease.fltCurveArray.size() - 2)
+	return lerpf(objRelease.fltCurveArray[intPoint], objRelease.fltCurveArray[intPoint + 1], fltPoint - intPoint)
+
+
+## Solid cells beside the gas, and the box around it.
+func _find_walls(objRelease: Release) -> bool:
+	var intCx := vc3iCells.x
+	var intCy := vc3iCells.y
+	var intCxy := intCx * intCy
+	var intCount := _intSolidArray.size()
+	var intSideArray := PackedInt32Array([-1, 1, -intCx, intCx, -intCxy, intCxy])
+	var intEnd := mini(objRelease.intPlace + intChunk, objRelease.intReachedArray.size())
+	for intPlace in range(objRelease.intPlace, intEnd):
+		var intIndex := objRelease.intReachedArray[intPlace]
+		var vc3iCell := Vector3i(intIndex % intCx, (intIndex / intCx) % intCy, intIndex / intCxy)
+		objRelease.vc3iLow = objRelease.vc3iLow.min(vc3iCell)
+		objRelease.vc3iHigh = objRelease.vc3iHigh.max(vc3iCell)
+		if _intFreeArray[intIndex] == 1:
+			continue
+		for intSide in intSideArray:
+			var intNext := intIndex + intSide
+			if intNext >= 0 and intNext < intCount and _intSolidArray[intNext] == 1:
+				objRelease.intSolidArray.append(intNext)
+	objRelease.intPlace = intEnd
+	return intEnd >= objRelease.intReachedArray.size()
+
+
+## Solid cells take a value from the open cells beside them, so gas touches
+## walls instead of stopping short.
+func _fill_walls(objRelease: Release) -> bool:
 	var intTexture := objRelease.intChannel / 4
 	var intOffset := (objRelease.intChannel % 4) * 2
 	var intByteArray := _intBytesArray[intTexture]
@@ -415,88 +648,119 @@ func _write_channel(objRelease: Release) -> void:
 	var fltReachArray := objRelease.fltReachArray
 	var intCx := vc3iCells.x
 	var intCxy := intCx * vc3iCells.y
-	# Wipe what an earlier release left, then fill in the part this one covers.
-	for intIndex in fltReachArray.size():
-		intByteArray.encode_half(intIndex * 8 + intOffset, minf(fltReachArray[intIndex], fltFar))
-	var vc3iLow := (objRelease.vc3iLow - Vector3i.ONE).max(Vector3i.ZERO)
-	var vc3iHigh := (objRelease.vc3iHigh + Vector3i.ONE).min(vc3iCells - Vector3i.ONE)
-	var intFilledArray := PackedInt32Array()
 	var intSideArray := PackedInt32Array([-1, 1, -intCx, intCx, -intCxy, intCxy])
-	for intZ in range(vc3iLow.z, vc3iHigh.z + 1):
-		for intY in range(vc3iLow.y, vc3iHigh.y + 1):
-			var intRow := intZ * intCxy + intY * intCx
-			for intX in range(vc3iLow.x, vc3iHigh.x + 1):
-				var intIndex := intRow + intX
-				if _intSolidArray[intIndex] == 0:
-					continue
-				var fltLow := fltFar
-				var fltHigh := 0.0
-				for intSide in intSideArray:
-					var intNext := intIndex + intSide
-					if intNext >= 0 and intNext < fltReachArray.size() and fltReachArray[intNext] < fltFar:
-						fltLow = minf(fltLow, fltReachArray[intNext])
-						fltHigh = maxf(fltHigh, fltReachArray[intNext])
-				if fltLow < fltFar:
-					# A thin wall with fresh gas on one side only must not leak.
-					var fltValue := fltLow + fltCellSize * 0.5 if fltHigh - fltLow < fltCellSize * 4.0 else fltHigh
-					intByteArray.encode_half(intIndex * 8 + intOffset, fltValue)
-					intFilledArray.append(intIndex)
-	# One cell further in, so gas fits snugly round things a few cells wide.
-	for intIndex in intFilledArray:
+	var intEnd := mini(objRelease.intPlace + intChunk, objRelease.intSolidArray.size())
+	for intPlace in range(objRelease.intPlace, intEnd):
+		var intIndex := objRelease.intSolidArray[intPlace]
+		var fltLow := fltFar
+		var fltHigh := 0.0
+		for intSide in intSideArray:
+			var intNext := intIndex + intSide
+			if intNext >= 0 and intNext < fltReachArray.size() and fltReachArray[intNext] < fltFar:
+				fltLow = minf(fltLow, fltReachArray[intNext])
+				fltHigh = maxf(fltHigh, fltReachArray[intNext])
+		if fltLow < fltFar:
+			# A thin wall with fresh gas on one side only must not leak.
+			intByteArray.encode_half(intIndex * 8 + intOffset, fltLow + fltCellSize * 0.5 if fltHigh - fltLow < fltCellSize * 4.0 else fltHigh)
+	_intBytesArray[intTexture] = intByteArray
+	objRelease.intPlace = intEnd
+	return intEnd >= objRelease.intSolidArray.size()
+
+
+## One cell further in, so gas fits snugly round things a few cells wide.
+func _fill_walls_deeper(objRelease: Release) -> bool:
+	var intTexture := objRelease.intChannel / 4
+	var intOffset := (objRelease.intChannel % 4) * 2
+	var intByteArray := _intBytesArray[intTexture]
+	_intBytesArray[intTexture] = PackedByteArray()
+	var intCx := vc3iCells.x
+	var intCxy := intCx * vc3iCells.y
+	var intSideArray := PackedInt32Array([-1, 1, -intCx, intCx, -intCxy, intCxy])
+	var intDeepArray := PackedInt32Array()
+	var intEnd := mini(objRelease.intPlace + intChunk, objRelease.intSolidArray.size())
+	for intPlace in range(objRelease.intPlace, intEnd):
+		var intIndex := objRelease.intSolidArray[intPlace]
 		var fltValue := intByteArray.decode_half(intIndex * 8 + intOffset) + fltCellSize
 		for intSide in intSideArray:
 			var intNext := intIndex + intSide
-			if intNext >= 0 and intNext < fltReachArray.size() and _intSolidArray[intNext] == 1 and intByteArray.decode_half(intNext * 8 + intOffset) >= fltFar - 1.0:
+			if intNext >= 0 and intNext < _intSolidArray.size() and _intSolidArray[intNext] == 1 and intByteArray.decode_half(intNext * 8 + intOffset) >= fltFar - 1.0:
 				intByteArray.encode_half(intNext * 8 + intOffset, fltValue)
+				intDeepArray.append(intNext)
 	_intBytesArray[intTexture] = intByteArray
-	_bolDirtyArray[intTexture] = true
+	_intTouchedArray[objRelease.intChannel].append_array(intDeepArray)
+	objRelease.intPlace = intEnd
+	return intEnd >= objRelease.intSolidArray.size()
+
+
+## Get the texture's slices ready, so that only the upload is left.
+func _cut_slices(objRelease: Release) -> bool:
+	var intSlice := vc3iCells.x * vc3iCells.y * 8
+	var intZ := objRelease.intPlace
+	objRelease.resSliceArray.append(Image.create_from_data(vc3iCells.x, vc3iCells.y, false, Image.FORMAT_RGBAH, _intBytesArray[objRelease.intChannel / 4].slice(intZ * intSlice, (intZ + 1) * intSlice)))
+	objRelease.intPlace += 1
+	if objRelease.intPlace < vc3iCells.z:
+		return false
+	_intTouchedArray[objRelease.intChannel].append_array(objRelease.intReachedArray)
+	_intTouchedArray[objRelease.intChannel].append_array(objRelease.intSolidArray)
+	return true
+
+
+## Start the next release, or see whether the one being worked out is done.
+func _run_jobs() -> void:
+	if _objJob == null:
+		for objRelease in _objReleaseArray:
+			if objRelease.intStage != Stage.DONE:
+				_objJob = objRelease
+				break
+		if _objJob == null:
+			return
+		if _can_use_thread():
+			_intTask = WorkerThreadPool.add_task(_work.bind(_objJob, 9223372036854775807), false, "WebGas release")
+			return
+	if _intTask >= 0:
+		if not WorkerThreadPool.is_task_completed(_intTask):
+			return
+		WorkerThreadPool.wait_for_task_completion(_intTask)
+		_intTask = -1
+	elif not _work(_objJob, Time.get_ticks_usec() + int(fltBudgetMsec * 1000.0)):
+		return
+	var objDone := _objJob
+	_objJob = null
+	if objDone.bolCancel:
+		return
+	var intStart := Time.get_ticks_usec()
+	_resTextureArray[objDone.intChannel / 4].update(objDone.resSliceArray)
+	print("[WebGas] Release %d: %d cells worked out in %.0f ms %s, uploaded in %.1f ms" % [objDone.intId, objDone.intReachedArray.size(), objDone.intWorkUsec / 1000.0, "in the background" if _can_use_thread() else "spread over frames", (Time.get_ticks_usec() - intStart) / 1000.0])
+	objDone.resSliceArray.clear()
+	objDone.intReachedArray = PackedInt32Array()
+	objDone.intSolidArray = PackedInt32Array()
+	objDone.fltAge = 0.0
+	objDone.bolSpreadDone = true
 
 
 func _process(fltDelta: float) -> void:
 	if not bolReady:
 		return
+	# After a hitch from anywhere, carry on rather than jump.
+	fltDelta = minf(fltDelta, 0.05)
 	_fltTime += fltDelta
-	_fltUploadWait -= fltDelta
-	var bolUpload := _fltUploadWait <= 0.0
-	var intDeadline := Time.get_ticks_usec() + int(fltBudgetMsec * 1000.0)
+	_run_jobs()
 	for objRelease: Release in _objReleaseArray.duplicate():
-		objRelease.fltAge += fltDelta
-		var bolChanged := not objRelease.bolSpreadDone
-		if bolChanged and Time.get_ticks_usec() < intDeadline:
-			var intBefore := Time.get_ticks_usec()
-			_spread(objRelease, intDeadline)
-			objRelease.intWorkUsec += Time.get_ticks_usec() - intBefore
-		# Upload once it is worked out; it is well ahead of the visible gas.
-		if bolChanged and objRelease.bolSpreadDone:
-			var intBefore := Time.get_ticks_usec()
-			_write_channel(objRelease)
-			print("[WebGas] Release %d: %d cells worked out in %.0f ms, written in %.0f ms" % [objRelease.intId, objRelease.fltOrderArray.size(), objRelease.intWorkUsec / 1000.0, (Time.get_ticks_usec() - intBefore) / 1000.0])
-			objRelease.fltAge = 0.0
 		if not objRelease.bolSpreadDone:
 			continue
 		# Quick at first, then slower and slower: by volume, not by radius.
-		var fltFilled := 1.0 - exp(-objRelease.fltAge / maxf(fltSpreadSeconds, 0.01))
-		var fltCells := clampf(fltFilled * objRelease.intWantedCells, 0.0, objRelease.fltOrderArray.size() - 1.0)
-		var intCells := int(fltCells)
-		var fltReach := objRelease.fltOrderArray[intCells]
-		# The first cells come in lumps; a ball of the same volume does not.
-		var fltBall := pow(fltCells * pow(fltCellSize, 3.0) * 0.48, 1.0 / 3.0)
-		objRelease.fltSpread = maxf(lerpf(fltBall, fltReach, smoothstep(20.0, 200.0, fltCells)), objRelease.fltSpread) if objRelease.fltAge > 0.0 else 0.0
+		objRelease.fltSpread = _read_curve(objRelease, 1.0 - exp(-objRelease.fltAge / maxf(fltSpreadSeconds, 0.01)))
 		var fltLeft := objRelease.fltAge - objRelease.fltHoldSeconds
 		objRelease.fltBroken = clampf(fltLeft / maxf(fltClearSeconds, 0.01), 0.0, 1.0)
+		objRelease.fltAge += fltDelta
 		if objRelease.fltBroken >= 1.0:
 			_end_release(objRelease)
-	if bolUpload:
-		for intTexture in 2:
-			if _bolDirtyArray[intTexture]:
-				_bolDirtyArray[intTexture] = false
-				_resTextureArray[intTexture].update(_get_slices(intTexture))
-				_fltUploadWait = 0.05
-				break
 	_update_shader()
 
 
 func _update_shader() -> void:
+	if _bolWarming:
+		return
 	_nodMesh.visible = not _objReleaseArray.is_empty() and is_visible_in_tree()
 	if not _nodMesh.visible:
 		return
