@@ -53,3 +53,22 @@ vec2 rain_range(vec3 vc3Ro, vec3 vc3Rd, float fltFar) {
 	float fltTb = (fltRainTop - vc3Ro.y) / fltDown;
 	return vec2(max(min(fltTa, fltTb), 0.0), min(max(fltTa, fltTb), fltFar));
 }
+
+// Optical depth of the rain between two distances along a ray (smooth, no streaks).
+float rain_optical(vec3 vc3Ro, vec3 vc3Rd, float fltFrom, float fltTo) {
+	vec2 vc2Range = rain_range(vc3Ro, vc3Rd, fltTo);
+	vc2Range.x = max(vc2Range.x, fltFrom);
+	float fltLength = vc2Range.y - vc2Range.x;
+	if (fltLength <= 0.0) {
+		return 0.0;
+	}
+	int intSteps = int(clamp(ceil(fltLength / 400.0), 1.0, 10.0));
+	float fltStep = fltLength / float(intSteps);
+	float fltOptical = 0.0;
+	for (int intI = 0; intI < intSteps; intI++) {
+		vec3 vc3P = vc3Ro + vc3Rd * (vc2Range.x + (float(intI) + 0.5) * fltStep);
+		vec4 vc4Map = rain_map(rain_source(vc3P));
+		fltOptical += rain_extinction(vc4Map.z) * rain_below(vc3P.y, vc4Map.w) * fltStep;
+	}
+	return fltOptical;
+}
