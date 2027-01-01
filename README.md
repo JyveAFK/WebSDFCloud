@@ -127,6 +127,35 @@ not the `WebCloudData` resource, which only knows the plain tile.
 `colCloud` tints the clouds in the other two styles. Outlines follow the half-size depth image, so they
 are slightly stepped up close; a higher `fltResolutionScale` makes them finer.
 
+### Rain and storms
+
+Give the renderer's `resRain` a `WebCloudRain` and the biggest clouds start to rain. Empty = dry clouds,
+which then cost nothing extra.
+
+```gdscript
+$WebCloudRenderer.resRain = WebCloudRain.make(WebCloudRain.Preset.DOWNPOUR)  # DRIZZLE, STEADY, THUNDERSTORM
+$WebCloudRenderer.resRain.fltCover = 0.8     # any setting can change while running
+var fltRain := $WebCloudRenderer.get_rain($Ship.global_position)  # 0 = dry, 1 = the worst
+```
+
+- **Storms are places.** Clouds that stand together form a group, and the bake ranks the groups by size.
+  `fltCover` sets how far down the ranking the rain reaches, so one cloud can pour while the next, across a
+  gap, stays dry. `fltStrength` sets how thick, dark and wet the storms are.
+- **Light.** Rain with the sun behind it glows, and its thick middle stays dark; with the sun behind you it is slate
+  grey. Sunlight is followed back to where it came through the clouds, so a low sun shines in under the edge.
+- **How far you see in it:** about 15 km in drizzle, 2 km in steady rain, 400 m in a downpour and 150 m in the worst of a
+  thunderstorm. `fltRainThickness` changes that.
+- **Meshes** fade into the rain in front of them and darken under cloud, without `bolCloudShadows`.
+  The whole lit colour darkens, as with cloud shadows.
+- **How it is fast:** a 512 x 512 map of the sky from above holds how much light gets through and how stormy it
+  is. It is drawn only when the sun, the settings or the place change. The rain is drawn at half the clouds' size,
+  into a part of their image that was empty.
+- **Limits:** rain falls out to 32 km. The cover cannot make clouds bigger or close gaps, as their shapes are baked.
+  Line of sight (`WebSight`) does not see rain yet, ships do not part it, and lights do not glow in it.
+
+`demo/web_rain_demo.tscn` (F4) has a slider for every setting, and can save them or copy them as text.
+Older bakes get their storm map when they load; `tools/bake_clouds.gd -- weather` adds it to the shipped ones.
+
 ### Cloud shadows
 
 Turn on `bolCloudShadows` and meshes darken where clouds sit between them and the sun. The composite marches the cloud volume toward the sun from each mesh pixel (`intShadowSteps`, default 6). `fltShadowStrength` (default 0.6) sets how dark full cover gets, and `fltShadowDensity` sets how quickly cloud turns into shadow. Shadows fade with the sun's daylight and with the cloud fade. This is a screen-space approximation: it darkens the whole lit colour, so emissive parts dim too, and the meshes' own lighting is unchanged.
@@ -266,6 +295,9 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 | G | Next viewpoint (start, toward sun, above tops, under base, inside cloud) |
 | Arrows | Move the sun (left/right azimuth, up/down elevation) |
 | H | Hide HUD |
+
+In the rain demo: **1** to **4** weather, **5** your saved weather, **0** dry, **U** sliders, **J** moves the sun
+(behind the rain, behind you, to the side, overhead), **V** quality, and **G**, **Y**, **L**, arrows and **H** as above.
 
 The grey "ladder" ships are placed 60 m in front of the cloud, then 30, 90 and 250 m inside it, so you can see the soft and hard depth modes side by side.
 

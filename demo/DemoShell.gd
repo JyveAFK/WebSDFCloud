@@ -27,6 +27,11 @@ const dicSceneArray: Array[Dictionary] = [
 		["Next view", KEY_G], ["Night", KEY_N],
 		["Clear", KEY_C],
 	]},
+	{"name": "Rain", "path": "res://demo/web_rain_demo.tscn", "touch": [
+		["Weather", [KEY_1, KEY_2, KEY_3, KEY_4, KEY_0]], ["Next view", KEY_G],
+		["Sun", KEY_J], ["Style", KEY_Y],
+		["Sliders", KEY_U], ["Quality", KEY_V],
+	]},
 ]
 ## The boot splash in the project settings uses the same picture, colour and
 ## fit, so the start-up splash and this screen look like one.
