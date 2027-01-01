@@ -67,7 +67,7 @@ float under_cloud(vec3 vc3P) {
 }
 
 // How opaque the rain is between the camera and a mesh.
-float rain_before(vec3 vc3Ro, vec3 vc3Rd, float fltDist, float fltJitter) {
+float rain_before(vec3 vc3Ro, vec3 vc3Rd, float fltDist) {
 	vec2 vc2Range = rain_range(vc3Ro, vc3Rd, min(fltDist, fltRainMapSize * 0.5));
 	if (vc2Range.x >= vc2Range.y) {
 		return 0.0;
@@ -75,7 +75,7 @@ float rain_before(vec3 vc3Ro, vec3 vc3Rd, float fltDist, float fltJitter) {
 	float fltStep = (vc2Range.y - vc2Range.x) / 18.0;
 	float fltOptical = 0.0;
 	for (int intI = 0; intI < 18; intI++) {
-		vec3 vc3P = vc3Ro + vc3Rd * (vc2Range.x + (float(intI) + fltJitter) * fltStep);
+		vec3 vc3P = vc3Ro + vc3Rd * (vc2Range.x + (float(intI) + 0.5) * fltStep);
 		vec4 vc4Map = rain_map(rain_source(vc3P));
 		fltOptical += rain_extinction(vc4Map.z) * rain_below(vc3P.y, vc4Map.w) * fltStep;
 	}
@@ -195,14 +195,12 @@ void fragment() {
 			vec4 vc4Rain = rain_image(SCREEN_UV) * vec4(vec3(fltColorDecode), 1.0);
 			if (!bolSky && vc4Rain.a > 1e-3) {
 				// Only the rain in front of the mesh, in the colour it has here.
-				float fltJitter = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
-				float fltBefore = rain_before(CAMERA_POSITION_WORLD, (vc3ScenePos - CAMERA_POSITION_WORLD) / max(fltSceneDist, 1e-3), fltSceneDist, mix(0.3, 0.7, fltJitter));
+				float fltBefore = rain_before(CAMERA_POSITION_WORLD, (vc3ScenePos - CAMERA_POSITION_WORLD) / max(fltSceneDist, 1e-3), fltSceneDist);
 				vc4Rain *= min(fltBefore / vc4Rain.a, 1.0);
 			}
 			vc4Rain *= fltCloudOpacity;
-			// From below, rain hangs in front of the clouds; from above, behind them.
-			float fltOver = 1.0 - smoothstep(fltRainTop - 300.0, fltRainTop + 300.0, CAMERA_POSITION_WORLD.y);
-			vc3Cloud = mix(vc3Cloud + (1.0 - fltCloudAlpha) * vc4Rain.rgb, vc4Rain.rgb + (1.0 - vc4Rain.a) * vc3Cloud, fltOver);
+			// The cloud image already has the rain in front of the cloud in it.
+			vc3Cloud += (1.0 - fltCloudAlpha) * vc4Rain.rgb;
 			fltCloudAlpha = 1.0 - (1.0 - fltCloudAlpha) * (1.0 - vc4Rain.a);
 		}
 		float fltAlpha = fltShadow + fltCloudAlpha - fltShadow * fltCloudAlpha;

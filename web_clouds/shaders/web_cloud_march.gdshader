@@ -467,6 +467,9 @@ void fragment() {
 	float fltViewOptical = 0.0;
 	float fltLastT = fltT;
 	float fltPushChange = 0.0;
+	float fltRainOptical = 0.0;  // rain in front of the cloud sample
+	float fltRainTo = 0.0;       // distance that covers
+	float fltDimmed = 0.0;       // opacity so far, as dimmed by that rain
 	bool bolDustHalf = false;  // the half-opaque point is mostly dust, so it moves
 
 	// Lights this ray passes: closest approach along the ray and distance there.
@@ -582,7 +585,8 @@ void fragment() {
 				fltTransmit = 0.0;
 				bolDustHalf = vc2Puff.y > 0.5;
 				if (!bolDepthHalf) {
-					vc3Light = anime_shade(vc3Ro + vc3Rd * fltT, vc3Rd, fltT, vc2Puff.y);
+					fltDimmed = bolRain ? exp(-rain_optical(vc3Ro, vc3Rd, 0.0, fltT)) : 1.0;
+					vc3Light = anime_shade(vc3Ro + vc3Rd * fltT, vc3Rd, fltT, vc2Puff.y) * fltDimmed;
 				}
 				break;
 			}
@@ -601,6 +605,14 @@ void fragment() {
 				float fltStepTransmit = exp(-fltSigma * fltStep);
 				if (!bolDepthHalf) {
 					float fltOptical = sun_optical_depth(vc3P) * (1.0 + 2.5 * fltStorm);
+					// Rain in front dims this bit of cloud, however far in it is.
+					float fltThrough = fltTransmit;
+					if (bolRain) {
+						fltRainOptical += rain_optical(vc3Ro, vc3Rd, fltRainTo, fltT);
+						fltRainTo = fltT;
+						fltThrough *= exp(-fltRainOptical);
+					}
+					fltDimmed += fltThrough * (1.0 - fltStepTransmit);
 					// Multiple-scattering approximation (3 octaves) keeps shadowed sides
 					// bright. Dust tints the light again at every bounce; cloud is white.
 					float fltDustShare = fltDustSigma / fltSigma;
@@ -619,7 +631,7 @@ void fragment() {
 					vc3Ambient *= 1.0 - 0.85 * fltStorm * (1.0 - smoothstep(0.0, 0.7, fltLayerHeight));
 					vec3 vc3Scatter = vc3SunColor * vc3Sun + vc3Ambient;
 					// Energy-conserving integration over the step.
-					vc3Light += fltTransmit * vc3Scatter * (1.0 - fltStepTransmit);
+					vc3Light += fltThrough * vc3Scatter * (1.0 - fltStepTransmit);
 
 					// Point lights. The falloff is integrated exactly along the
 					// step, so a light between two samples neither sparkles nor vanishes.
@@ -647,7 +659,7 @@ void fragment() {
 						float fltSeen = vc4LightFlagArray[intL].x > 0.5 ? light_transmit(vc3P, vc3ToLight) : 1.0;
 						float fltLightCos = dot(vc3Rd, vc3ToLight) / max(length(vc3ToLight), 1.0);
 						float fltLightPhase = mix(1.0, 12.5663706 * henyey_greenstein(fltLightCos, 0.45), 0.5);
-						vc3Light += vc4LightColorArray[intL].rgb * vc3Albedo * (exp(-fltViewOptical * fltLightReach) * (1.0 - fltStepTransmit) * fltFalloff * fltSeen * fltLightPhase);
+						vc3Light += vc4LightColorArray[intL].rgb * vc3Albedo * (exp(-fltViewOptical * fltLightReach - fltRainOptical) * (1.0 - fltStepTransmit) * fltFalloff * fltSeen * fltLightPhase);
 					}
 				}
 				fltViewOptical += fltSigma * fltStep;
@@ -665,9 +677,22 @@ void fragment() {
 
 	float fltAlpha = 1.0 - fltTransmit;
 	if (fltEntry >= 0.0) {
+		// Where rain hides cloud, the light of that rain is seen instead.
+		vec3 vc3Veil = vec3(0.0);
+		if (bolRain && !bolDepthHalf && fltAlpha - fltDimmed > 0.002) {
+			vec4 vc4Veil = vec4(0.0);
+			if (bolHistoryValid) {
+				vc4Veil = rain_history(vc3Ro + vc3Rd * 5000.0, vec2(float(vc2iColorSize.x), float(vc2iDepthSize.y)), vc2RainSize);
+			}
+			if (vc4Veil.a < 0.005) {
+				float fltSeen;
+				vc4Veil = march_rain(vc3Ro, vc3Rd, fltJitter, fltSeen);
+			}
+			vc3Veil = vc4Veil.rgb / max(vc4Veil.a, 0.005) * (fltAlpha - fltDimmed);
+		}
 		// Aerial perspective toward the horizon colour, and fade near the far limit.
 		float fltFog = 1.0 - exp(-fltEntry / fltFogDistance);
-		vc3Light = mix(vc3Light, vc3HorizonColor * fltAlpha, fltFog);
+		vc3Light = mix(vc3Light, vc3HorizonColor * (bolRain ? fltDimmed : fltAlpha), fltFog) + vc3Veil;
 		float fltFar = 1.0 - smoothstep(fltMaxDistance * 0.6, fltMaxDistance, fltEntry);
 		vc3Light *= fltFar;
 		fltAlpha *= fltFar;
