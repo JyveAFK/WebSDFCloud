@@ -54,6 +54,15 @@ static func sample(resData: WebCloudData, vc3WorldPos: Vector3) -> Vector2:
 	return Vector2(fltDistance, fltDensity)
 
 
+## The storm map (see WebCloudWeather) at a cloud-space X/Z position. Near a
+## border it takes the patch it is in, where the shader blends the two.
+static func sample_weather(resData: WebCloudData, vc2World: Vector2) -> Color:
+	var fltSize := get_patch_size(resData)
+	var vc2Wave := Vector2(fposmod(vc2World.y / fltSize + 0.11, 1.0), fposmod(vc2World.x / fltSize + 0.33, 1.0)) * 2.0 - Vector2.ONE
+	var vc2iPatch := Vector2i(((vc2World + 0.28 * fltSize * vc2Wave * (Vector2.ONE - vc2Wave.abs())) / fltSize).floor())
+	return WebCloudWeather.sample(resData, _patch_uv(resData, vc2iPatch, vc2World - Vector2(vc2iPatch) * fltSize))
+
+
 ## Position in the tile (metres) for a place in a patch.
 static func _patch_uv(resData: WebCloudData, vc2iPatch: Vector2i, vc2Rel: Vector2) -> Vector2:
 	var intHash := (vc2iPatch.x * 374761393 + vc2iPatch.y * 668265263 + 144665) & 0xFFFFFFFF

@@ -59,6 +59,9 @@ enum CloudType { CUMULUS, STRATOCUMULUS, ALTOCUMULUS }
 ## R8 signed distance to the visual surface (CPU only, same layout and range).
 @export var intVisualSdfByteArray: PackedByteArray
 
+## Top-down storm map (see WebCloudWeather). Empty in older bakes: made on load.
+@export var intWeatherByteArray: PackedByteArray
+
 @export_group("Drawing")
 ## The renderer multiplies its detail scale and its step length by these:
 ## small, thin clouds need finer detail and shorter steps.
@@ -80,6 +83,7 @@ enum CloudType { CUMULUS, STRATOCUMULUS, ALTOCUMULUS }
 var resShapeTexture: ImageTexture3D
 var resDetailLowTexture: ImageTexture3D
 var resDetailHighTexture: ImageTexture3D
+var resWeatherTexture: ImageTexture
 
 
 ## New, unbaked data with settings that suit a type of cloud.
@@ -151,6 +155,18 @@ func get_detail_high_texture() -> ImageTexture3D:
 	if resDetailHighTexture == null:
 		resDetailHighTexture = _build_texture_3d(intDetailHighByteArray, intDetailSize, intDetailSize, intDetailSize, Image.FORMAT_L8, 1)
 	return resDetailHighTexture
+
+
+func get_weather_bytes() -> PackedByteArray:
+	if intWeatherByteArray.size() != intSizeX * intSizeZ * 4:
+		intWeatherByteArray = WebCloudWeather.make(self)
+	return intWeatherByteArray
+
+
+func get_weather_texture() -> ImageTexture:
+	if resWeatherTexture == null:
+		resWeatherTexture = ImageTexture.create_from_image(Image.create_from_data(intSizeX, intSizeZ, false, Image.FORMAT_RGBA8, get_weather_bytes()))
+	return resWeatherTexture
 
 
 func _build_texture_3d(intByteArray: PackedByteArray, intWidth: int, intHeight: int, intDepth: int, intFormat: int, intChannels: int) -> ImageTexture3D:

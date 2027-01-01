@@ -70,6 +70,8 @@ func bake(resData: WebCloudData) -> void:
 	resData.resShapeTexture = null
 	resData.resDetailLowTexture = null
 	resData.resDetailHighTexture = null
+	resData.resWeatherTexture = null
+	resData.intWeatherByteArray = WebCloudWeather.make(resData)
 	_set_progress("Done", 1.0, true)
 	print("[WebClouds] Bake finished in %.1f s" % ((Time.get_ticks_msec() - intStartMsec) / 1000.0))
 

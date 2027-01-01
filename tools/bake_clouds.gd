@@ -5,6 +5,8 @@ extends SceneTree
 ## Other cloud types: ... -- stratocumulus [seed]   or   ... -- altocumulus [seed]
 ## Writes res://web_clouds/baked/web_cloud_<type>.res
 ##
+## Storm map only, in every saved bake (their clouds stay as they are): ... -- weather
+##
 ## Storm fronts: ... -- front <seed> [output name]
 ## Writes res://web_clouds/baked/<output name>.res (default web_cloud_front)
 
@@ -16,6 +18,14 @@ func _run() -> void:
 	var strArgArray := OS.get_cmdline_user_args()
 	if strArgArray.size() > 0 and strArgArray[0] == "front":
 		await _bake_front(strArgArray)
+		quit()
+		return
+	if strArgArray.size() > 0 and strArgArray[0] == "weather":
+		for strName: String in ["web_cloud_data", "web_cloud_stratocumulus", "web_cloud_altocumulus"]:
+			var strFile := "res://web_clouds/baked/%s.res" % strName
+			var resOld: WebCloudData = load(strFile)
+			resOld.intWeatherByteArray = WebCloudWeather.make(resOld)
+			print("[WebClouds] Saved %s (error %d)" % [strFile, ResourceSaver.save(resOld, strFile, ResourceSaver.FLAG_COMPRESS)])
 		quit()
 		return
 	var resData := WebCloudData.new()
