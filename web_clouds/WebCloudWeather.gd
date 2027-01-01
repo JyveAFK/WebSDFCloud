@@ -4,14 +4,12 @@ extends RefCounted
 ## from its baked shape. Saved with the bake; older bakes get it made on load.
 ##
 ## Each pixel (RGBA8) is one column of sky:
-##   R = cloud in the column, square root of its share of fltMostWater
+##   R = cloud in the column, square root of its share of WebCloudData.fltMostWater
 ##   G = storm rank of the cloud group it belongs to, 1 = first to rain.
 ##       Below 0.1 = never rains (clear sky, or only the thin high deck)
 ##   B = as R, averaged over about a kilometre (how dark it is underneath)
 ##   A = height of the cloud base, 0..1 from the slab's bottom to get_rain_top()
 
-## Metres of full-density cloud above one spot that count as 1 in the map.
-const fltMostWater := 6000.0
 ## Groups form around peaks of the cloud map averaged over this far (metres).
 const fltGroupRadius := 900.0
 const fltLowestRank := 0.12
@@ -19,7 +17,7 @@ const fltLowestRank := 0.12
 
 ## Highest place rain starts from: clouds with a higher base do not rain.
 static func get_rain_top(resData: WebCloudData) -> float:
-	return minf(resData.fltCumulusBase + resData.fltCumulusBaseVariation + 400.0, resData.fltCloudTop)
+	return minf(resData.fltCumulusBase + resData.fltCumulusBaseVariation + 400.0 * resData.fltScale, resData.fltCloudTop)
 
 
 static func make(resData: WebCloudData) -> PackedByteArray:
@@ -107,9 +105,9 @@ static func make(resData: WebCloudData) -> PackedByteArray:
 	intMapByteArray.resize(intCount * 4)
 	for intColumn in intCount:
 		var intOut := intColumn * 4
-		intMapByteArray[intOut] = roundi(sqrt(clampf(fltCoreArray[intColumn] / fltMostWater, 0.0, 1.0)) * 255.0)
+		intMapByteArray[intOut] = roundi(sqrt(clampf(fltCoreArray[intColumn] / resData.fltMostWater, 0.0, 1.0)) * 255.0)
 		intMapByteArray[intOut + 1] = roundi(clampf(fltRankArray[intColumn], 0.0, 1.0) * 255.0)
-		intMapByteArray[intOut + 2] = roundi(sqrt(clampf(fltWideArray[intColumn] / fltMostWater, 0.0, 1.0)) * 255.0)
+		intMapByteArray[intOut + 2] = roundi(sqrt(clampf(fltWideArray[intColumn] / resData.fltMostWater, 0.0, 1.0)) * 255.0)
 		intMapByteArray[intOut + 3] = roundi(clampf((fltBaseArray[intColumn] - resData.fltCloudBottom) / maxf(fltRainTop - resData.fltCloudBottom, 1.0), 0.0, 1.0) * 255.0)
 	print("[WebClouds] Storm ranks: %d cloud groups, %.0f%% of the sky has cloud that can rain (%d ms)" % [intOrderArray.size(), 100.0 * intCloudy / intCount, Time.get_ticks_msec() - intStartMsec])
 	return intMapByteArray
@@ -144,8 +142,8 @@ static func _blur(fltInArray: PackedFloat32Array, intSizeX: int, intSizeZ: int, 
 ## thick of the cloud, none under its thin edges. Thin kinds of cloud need less.
 ## Keep in step with web_cloud_rain_map.gdshader.
 static func get_core(resData: WebCloudData, colMap: Color) -> float:
-	var fltWater := colMap.r * colMap.r * fltMostWater / resData.fltShadeScale
-	var fltWide := colMap.b * colMap.b * fltMostWater / resData.fltShadeScale
+	var fltWater := colMap.r * colMap.r * resData.fltMostWater / resData.fltShadeScale
+	var fltWide := colMap.b * colMap.b * resData.fltMostWater / resData.fltShadeScale
 	return smoothstep(60.0, 1300.0, lerpf(fltWater, fltWide, 0.6)) * smoothstep(20.0, 300.0, fltWater)
 
 

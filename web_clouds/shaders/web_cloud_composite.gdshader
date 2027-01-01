@@ -124,7 +124,7 @@ void fragment() {
 	}
 	if (!bolSky && bolRain) {
 		// The weather map knows the shadow below the clouds already.
-		float fltAbove = smoothstep(fltCloudBottom, fltCloudBottom + 600.0, vc3ScenePos.y);
+		float fltAbove = smoothstep(fltRainBase - 400.0, fltRainBase + 200.0, vc3ScenePos.y);
 		fltShadow = mix(max(under_cloud(vc3ScenePos) * fltGroundDark * fltCloudOpacity, fltShadow), fltShadow, fltAbove);
 	}
 

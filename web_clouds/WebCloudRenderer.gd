@@ -116,9 +116,20 @@ enum CloudStyle { ANIME, FLUFFY, DUSTY }
 @export var bolDebugSteps: bool = false
 
 @export_group("Look")
+## Size of the clouds, whatever their type. They grow up and out from the height
+## of their bases; fine detail grows less, so big clouds stay crisp. Changing it
+## moves the clouds, so choose it for a scene rather than animating it.
+@export_range(0.5, 4.0, 0.01) var fltCloudScale: float = 1.0:
+	set(value):
+		if value != fltCloudScale:
+			fltCloudScale = value
+			if bolReady:
+				_resDrawn = resCloudData.get_scaled(value)
+				reset_history()
 ## Never repeat the sky. Off = the same clouds come round every tile (20 km);
 ## on = each patch of sky has its own arrangement. Slower, so check your frame
-## rate. Switching it moves the clouds, so choose before placing things.
+## rate. Switching it moves the clouds, so choose before placing things. Has no
+## effect on CUMULONIMBUS clouds, whose giants it would cut through.
 @export var bolNoRepeat: bool = false:
 	set(value):
 		if value != bolNoRepeat:
@@ -167,6 +178,8 @@ enum CloudStyle { ANIME, FLUFFY, DUSTY }
 @export var resSkyMaterial: ProceduralSkyMaterial
 
 var bolReady: bool = false
+## resCloudData at fltCloudScale: what is drawn and asked about.
+var _resDrawn: WebCloudData
 ## True once clouds_settled has fired: the clouds look finished.
 var bolSettled: bool = false
 var strBakeStage: String = ""
@@ -230,6 +243,7 @@ func _ready() -> void:
 		resCloudData = WebCloudData.new()
 	if not resCloudData.is_baked():
 		await _bake_at_runtime()
+	_resDrawn = resCloudData.get_scaled(fltCloudScale)
 	_build_nodes()
 	_apply_quality()
 	# Start invisible and fade in once the first few frames have rendered.
@@ -272,9 +286,9 @@ func _on_bake_progress(strStage: String, fltProgress: float) -> void:
 
 
 func _set_cloud_textures(resMaterial: ShaderMaterial) -> void:
-	resMaterial.set_shader_parameter("texShape", resCloudData.get_shape_texture())
-	resMaterial.set_shader_parameter("texDetailLow", resCloudData.get_detail_low_texture())
-	resMaterial.set_shader_parameter("texDetailHigh", resCloudData.get_detail_high_texture())
+	resMaterial.set_shader_parameter("texShape", _resDrawn.get_shape_texture())
+	resMaterial.set_shader_parameter("texDetailLow", _resDrawn.get_detail_low_texture())
+	resMaterial.set_shader_parameter("texDetailHigh", _resDrawn.get_detail_high_texture())
 
 
 ## Swap to other clouds while running, such as another type. The old ones fade
@@ -294,6 +308,7 @@ func change_clouds(resData: WebCloudData, fltSeconds: float = 1.0) -> void:
 		while fltOpacity > 0.0 and _fltFadeTarget <= 0.0:
 			await get_tree().process_frame
 	resCloudData = resData
+	_resDrawn = resData.get_scaled(fltCloudScale)
 	for resMaterial in _resMarchMaterialArray:
 		_set_cloud_textures(resMaterial)
 	reset_history()
@@ -365,6 +380,18 @@ func _apply_quality() -> void:
 			_intRainSteps = 64
 			_fltStepBase = 55.0
 	_bolHistoryValid = false
+
+
+## The clouds as they are now, at their present scale: for looking up sizes,
+## heights and distances. Don't change it; change resCloudData and bake.
+func get_cloud_data() -> WebCloudData:
+	return _resDrawn if _resDrawn != null else resCloudData
+
+
+## bolNoRepeat, where it can be used: it cuts the sky into patches, and would cut
+## through giant thunderclouds. Their tile is 40 km wide, so a copy is far off.
+func is_never_repeating() -> bool:
+	return bolNoRepeat and resCloudData != null and resCloudData.intGiantCount == 0
 
 
 ## The camera the clouds are drawn for: nodCamera if set, otherwise the
@@ -494,17 +521,17 @@ func _process(fltDelta: float) -> void:
 	resMaterial.set_shader_parameter("bolHistoryValid", bolTemporal and _bolHistoryValid)
 	resMaterial.set_shader_parameter("intMaxSteps", intMaxSteps)
 	resMaterial.set_shader_parameter("intLightSteps", _intLightSteps)
-	resMaterial.set_shader_parameter("fltStepBase", _fltStepBase * resCloudData.fltStepFactor)
-	resMaterial.set_shader_parameter("fltShadeScale", resCloudData.fltShadeScale)
+	resMaterial.set_shader_parameter("fltStepBase", _fltStepBase * _resDrawn.fltStepFactor)
+	resMaterial.set_shader_parameter("fltShadeScale", _resDrawn.fltShadeScale)
 	var bolDusty := intStyle == CloudStyle.DUSTY
 	var colTint := colDusty if bolDusty else colCloud
 	resMaterial.set_shader_parameter("bolAnime", intStyle == CloudStyle.ANIME)
 	resMaterial.set_shader_parameter("vc3CloudColor", Vector3(colTint.r, colTint.g, colTint.b))
 	resMaterial.set_shader_parameter("fltExtinction", fltExtinction * (0.2 if bolDusty else 1.0))
-	resMaterial.set_shader_parameter("fltErosion", fltErosion * resCloudData.fltErosionFactor)
+	resMaterial.set_shader_parameter("fltErosion", fltErosion * _resDrawn.fltErosionFactor)
 	resMaterial.set_shader_parameter("fltEdgeErosion", fltEdgeErosion)
-	var fltScaleLow := fltDetailScaleLow * resCloudData.fltDetailFactor
-	var fltScaleHigh := fltDetailScaleHigh * resCloudData.fltDetailFactor
+	var fltScaleLow := fltDetailScaleLow * _resDrawn.fltDetailFactor
+	var fltScaleHigh := fltDetailScaleHigh * _resDrawn.fltDetailFactor
 	resMaterial.set_shader_parameter("fltDetailScaleLow", fltScaleLow)
 	resMaterial.set_shader_parameter("fltDetailScaleHigh", fltScaleHigh)
 	resMaterial.set_shader_parameter("vc3DetailOffsetLow", _wrap_offset(vc3WorldOffset + _vc3DetailOffset, 1.0 / fltScaleLow))
@@ -567,16 +594,16 @@ func _set_composite_view_uniforms(_dicView: Dictionary) -> void:
 ## precise however far the world has been shifted.
 func _set_volume_uniforms(resMaterial: ShaderMaterial) -> void:
 	resMaterial.set_shader_parameter("bolCloudLayer", bolCloudLayer)
-	resMaterial.set_shader_parameter("fltTileSize", resCloudData.fltTileSize)
-	resMaterial.set_shader_parameter("fltCloudBottom", resCloudData.fltCloudBottom - vc3WorldOffset.y)
-	resMaterial.set_shader_parameter("fltCloudTop", resCloudData.fltCloudTop - vc3WorldOffset.y)
-	resMaterial.set_shader_parameter("vc2ShapeOffset", Vector2(fposmod(vc3WorldOffset.x, resCloudData.fltTileSize), fposmod(vc3WorldOffset.z, resCloudData.fltTileSize)))
-	resMaterial.set_shader_parameter("fltShapeSizeY", float(resCloudData.intSizeY))
-	resMaterial.set_shader_parameter("fltSdfRange", resCloudData.fltSdfRange)
-	resMaterial.set_shader_parameter("fltSdfMargin", resCloudData.get_sdf_margin())
-	resMaterial.set_shader_parameter("bolNoRepeat", bolNoRepeat)
-	if bolNoRepeat:
-		WebCloudPatches.set_uniforms(resMaterial, resCloudData, vc3WorldOffset)
+	resMaterial.set_shader_parameter("fltTileSize", _resDrawn.fltTileSize)
+	resMaterial.set_shader_parameter("fltCloudBottom", _resDrawn.fltCloudBottom - vc3WorldOffset.y)
+	resMaterial.set_shader_parameter("fltCloudTop", _resDrawn.fltCloudTop - vc3WorldOffset.y)
+	resMaterial.set_shader_parameter("vc2ShapeOffset", Vector2(fposmod(vc3WorldOffset.x, _resDrawn.fltTileSize), fposmod(vc3WorldOffset.z, _resDrawn.fltTileSize)))
+	resMaterial.set_shader_parameter("fltShapeSizeY", float(_resDrawn.intSizeY))
+	resMaterial.set_shader_parameter("fltSdfRange", _resDrawn.fltSdfRange)
+	resMaterial.set_shader_parameter("fltSdfMargin", _resDrawn.get_sdf_margin())
+	resMaterial.set_shader_parameter("bolNoRepeat", is_never_repeating())
+	if is_never_repeating():
+		WebCloudPatches.set_uniforms(resMaterial, _resDrawn, vc3WorldOffset)
 
 
 func _set_shadow_uniforms(nodFront: WebCloudFront) -> void:
@@ -587,7 +614,7 @@ func _set_shadow_uniforms(nodFront: WebCloudFront) -> void:
 		_set_volume_uniforms(_resCompositeMaterial)
 	_set_front_uniforms(_resCompositeMaterial, nodFront)
 	WebPusher.set_uniforms(_resCompositeMaterial, _nodPusherArray)
-	_resCompositeMaterial.set_shader_parameter("texShape", resCloudData.get_shape_texture())
+	_resCompositeMaterial.set_shader_parameter("texShape", _resDrawn.get_shape_texture())
 	_resCompositeMaterial.set_shader_parameter("vc3SunDir", _vc3SunDirCurrent)
 	# Shadows only matter while the sun is actually lighting the scene.
 	_resCompositeMaterial.set_shader_parameter("fltShadowStrength", fltShadowStrength * _fltDaylight)
@@ -612,7 +639,8 @@ func _update_rain(resMaterial: ShaderMaterial, vc3CamPos: Vector3, fltDelta: flo
 	var vc2Downwind := Vector2(vc3Wind.x, vc3Wind.z).normalized() if vc3Wind.length_squared() > 0.0001 else Vector2.RIGHT
 	for resEach: ShaderMaterial in [resMaterial, _resCompositeMaterial]:
 		_nodRainMap.set_uniforms(resEach)
-		resEach.set_shader_parameter("fltRainTop", WebCloudWeather.get_rain_top(resCloudData) - vc3WorldOffset.y)
+		resEach.set_shader_parameter("fltRainBase", _resDrawn.fltCumulusBase - vc3WorldOffset.y)
+		resEach.set_shader_parameter("fltRainTop", WebCloudWeather.get_rain_top(_resDrawn) - vc3WorldOffset.y)
 		resEach.set_shader_parameter("fltRainFloor", resRain.fltGroundHeight - vc3WorldOffset.y)
 		resEach.set_shader_parameter("fltRainThickness", resRain.fltRainThickness)
 		resEach.set_shader_parameter("vc2RainSlant", vc2Downwind * resRain.fltSlant)
@@ -629,15 +657,15 @@ func _update_rain(resMaterial: ShaderMaterial, vc3CamPos: Vector3, fltDelta: flo
 ## Storm strength 0..1 of the rain at a scene position: 0 = dry. Worked out on
 ## the CPU from the same map, for sounds, drops on the camera and so on.
 func get_rain(vc3ScenePos: Vector3) -> float:
-	if resRain == null or not bolCloudLayer or resCloudData == null:
+	if resRain == null or not bolCloudLayer or _resDrawn == null:
 		return 0.0
 	var vc3World := vc3ScenePos + vc3WorldOffset
-	var fltRainTop := WebCloudWeather.get_rain_top(resCloudData)
+	var fltRainTop := WebCloudWeather.get_rain_top(_resDrawn)
 	var vc2Downwind := Vector2(vc3Wind.x, vc3Wind.z).normalized() if vc3Wind.length_squared() > 0.0001 else Vector2.RIGHT
 	var vc2Source := Vector2(vc3World.x, vc3World.z) - vc2Downwind * resRain.fltSlant * maxf(fltRainTop - vc3World.y, 0.0)
-	var colMap := WebCloudPatches.sample_weather(resCloudData, vc2Source) if bolNoRepeat else WebCloudWeather.sample(resCloudData, vc2Source)
-	var fltStorm := resRain.storm_of_rank(colMap.g) * WebCloudWeather.get_core(resCloudData, colMap)
-	var fltBase := lerpf(resCloudData.fltCloudBottom, fltRainTop, colMap.a)
+	var colMap := WebCloudPatches.sample_weather(_resDrawn, vc2Source) if is_never_repeating() else WebCloudWeather.sample(_resDrawn, vc2Source)
+	var fltStorm := resRain.storm_of_rank(colMap.g) * WebCloudWeather.get_core(_resDrawn, colMap)
+	var fltBase := lerpf(_resDrawn.fltCloudBottom, fltRainTop, colMap.a)
 	var fltRain := maxf(fltStorm - 0.1, 0.0) / 0.9
 	return fltRain * (1.0 - smoothstep(fltBase - 400.0, fltBase + 150.0, vc3World.y))
 
@@ -889,8 +917,8 @@ func _distance_at(vc3WorldPos: Vector3, nodPusherArray: Array[WebPusher], nodFro
 		var vc4From := WebPusher.look_up(vc3WorldPos, nodPusherArray)
 		vc3WorldPos = Vector3(vc4From.x, vc4From.y, vc4From.z)
 		fltHole = vc4From.w
-	if resCloudData and bolCloudLayer:
-		fltDistance = WebCloudPatches.sample(resCloudData, vc3WorldPos + vc3WorldOffset).x if bolNoRepeat else resCloudData.get_signed_distance(vc3WorldPos + vc3WorldOffset)
+	if _resDrawn and bolCloudLayer:
+		fltDistance = WebCloudPatches.sample(_resDrawn, vc3WorldPos + vc3WorldOffset).x if is_never_repeating() else _resDrawn.get_signed_distance(vc3WorldPos + vc3WorldOffset)
 	if nodFront != null:
 		fltDistance = minf(fltDistance, nodFront.get_front_distance(vc3WorldPos))
 	return maxf(fltDistance, fltHole)
@@ -908,8 +936,8 @@ func _density_at(vc3WorldPos: Vector3, nodPusherArray: Array[WebPusher], nodFron
 		if vc4From.w > 0.0:
 			return 0.0
 		vc3WorldPos = Vector3(vc4From.x, vc4From.y, vc4From.z)
-	if resCloudData and bolCloudLayer:
-		fltDensity = WebCloudPatches.sample(resCloudData, vc3WorldPos + vc3WorldOffset).y if bolNoRepeat else resCloudData.get_density(vc3WorldPos + vc3WorldOffset)
+	if _resDrawn and bolCloudLayer:
+		fltDensity = WebCloudPatches.sample(_resDrawn, vc3WorldPos + vc3WorldOffset).y if is_never_repeating() else _resDrawn.get_density(vc3WorldPos + vc3WorldOffset)
 	if nodFront != null:
 		fltDensity = maxf(fltDensity, nodFront.get_front_density(vc3WorldPos))
 	return fltDensity

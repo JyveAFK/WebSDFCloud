@@ -86,13 +86,14 @@ Either way, the clouds and the frame-to-frame blending carry on without a seam. 
 
 ### Cloud types
 
-Three bakes ship with the project. Give one to the renderer's `resCloudData`, or swap while running:
+Four bakes ship with the project. Give one to the renderer's `resCloudData`, or swap while running:
 
 | Type | File in `web_clouds/baked/` | What it is |
 | --- | --- | --- |
 | Cumulus | `web_cloud_data.res` | Separate heaps and towers, 1000 to 6600 m |
 | Stratocumulus | `web_cloud_stratocumulus.res` | A low, lumpy sheet with gaps, 700 to 2000 m |
 | Altocumulus | `web_cloud_altocumulus.res` | A high, thin field of small puffs, 4200 to 4900 m |
+| Cumulonimbus | `web_cloud_cumulonimbus.res` | A storm sky: ordinary heaps with three giant thunderclouds in every 40 km, 1000 to 13000 m, with towers and anvils |
 
 ```gdscript
 await nodClouds.change_clouds(load("res://web_clouds/baked/web_cloud_stratocumulus.res"), 2.0)  # fades out, then in
@@ -100,7 +101,18 @@ await nodClouds.change_clouds(WebCloudData.make(WebCloudData.CloudType.ALTOCUMUL
 ```
 
 Every type works with the styles, the no-repeat sky, pushers, shadows and queries. The renderer draws
-one type at a time. Bake your own with `tools/bake_clouds.gd -- stratocumulus <seed>` (or `altocumulus`).
+one type at a time. Bake your own with `tools/bake_clouds.gd -- stratocumulus <seed>` (or `altocumulus`, or `cumulonimbus`).
+
+The storm sky is a 4.3 MB file against 1.7 MB for cumulus, and took about as long to draw in software rendering. Leave the
+file out of your export if you don't use it. Its giants rain first (see *Rain and storms*). It ignores `bolNoRepeat`, which
+would cut through them. `intGiantCount` and `fltAnvilHeight` in `WebCloudData` change the giants when you bake.
+
+### Cloud size
+
+`fltCloudScale` on the renderer (0.5 to 4) makes any type smaller or larger, at once and without baking. Clouds grow up and out
+from the height of their bases, so they never sink into the ground; fine detail grows less than they do. Rain, shadows and
+gameplay queries follow. Changing it moves the clouds, so choose it for a scene rather than animating it, and use
+`get_cloud_data()` when you need the heights and tile size as drawn.
 
 ### A sky that never repeats
 
@@ -150,7 +162,8 @@ var fltRain := $WebCloudRenderer.get_rain($Ship.global_position)  # 0 = dry, 1 =
 - **How it is fast:** a 512 x 512 map of the sky from above holds how much light gets through and how stormy it
   is. It is drawn only when the sun, the settings or the place change. The rain is drawn at half the clouds' size,
   into a part of their image that was empty.
-- **Limits:** rain falls out to 32 km. The cover cannot make clouds bigger or close gaps, as their shapes are baked.
+- **Limits:** rain falls out to 32 km. The cover cannot make clouds bigger or close gaps, as their shapes are baked:
+  use the storm sky or `fltCloudScale` for bigger ones.
   Line of sight (`WebSight`) does not see rain yet, ships do not part it, and lights do not glow in it.
 
 `demo/web_rain_demo.tscn` (F4) has a slider for every setting, and can save them or copy them as text.
@@ -285,7 +298,7 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 | O | Cloud shadows on/off (the green test deck sits below the clouds) |
 | T | Temporal blending on/off |
 | Y | Style: anime, fluffy, dusty (also in the dust storm demo) |
-| C | Cloud type: cumulus, stratocumulus, altocumulus |
+| C | Cloud type: cumulus, stratocumulus, altocumulus, storm sky |
 | L | Repeating sky / sky that never repeats |
 | P | Freighter that ploughs through the clouds on/off |
 | X | Blast at the crosshair (all demos). In the gas demo, **3** sends a van through |
@@ -296,7 +309,7 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 | Arrows | Move the sun (left/right azimuth, up/down elevation) |
 | H | Hide HUD |
 
-In the rain demo: **1** to **4** weather, **5** your saved weather, **0** dry, **U** sliders, **J** moves the sun
+In the rain demo: **1** to **4** weather, **5** your saved weather, **0** dry, **C** cloud type, **U** sliders, **J** moves the sun
 (behind the rain, behind you, to the side, overhead), **V** quality, and **G**, **Y**, **L**, arrows and **H** as above.
 
 The grey "ladder" ships are placed 60 m in front of the cloud, then 30, 90 and 250 m inside it, so you can see the soft and hard depth modes side by side.
@@ -305,7 +318,7 @@ The grey "ladder" ships are placed 60 m in front of the cloud, then 30, 90 and 2
 
 ## Web notes
 
-* Export with the **nothreads** web template (the default); `export_presets.cfg` is included. The web build is about 34 MB, of which the Godot engine is 32 MB and the clouds 1.7 MB.
+* Export with the **nothreads** web template (the default); `export_presets.cfg` is included. The web build is about 34 MB, of which the Godot engine is 32 MB and the four cloud types together about 8.5 MB before compression.
 * Half-float viewports need `EXT_color_buffer_half_float` / `EXT_color_buffer_float`, which practically every desktop browser has. If you need to support devices without it, set `bolHdrStorage = false`. Colour is then stored scaled into 8 bits, with some banding.
 * For phones, start at quality LOW and scale 0.35.
 

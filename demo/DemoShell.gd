@@ -29,8 +29,9 @@ const dicSceneArray: Array[Dictionary] = [
 	]},
 	{"name": "Rain", "path": "res://demo/web_rain_demo.tscn", "touch": [
 		["Weather", [KEY_1, KEY_2, KEY_3, KEY_4, KEY_0]], ["Next view", KEY_G],
-		["Sun", KEY_J], ["Style", KEY_Y],
-		["Sliders", KEY_U], ["Quality", KEY_V],
+		["Cloud type", KEY_C], ["Style", KEY_Y],
+		["Sun", KEY_J], ["Quality", KEY_V],
+		["Sliders", KEY_U],
 	]},
 ]
 ## The boot splash in the project settings uses the same picture, colour and

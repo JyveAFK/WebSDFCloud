@@ -22,7 +22,7 @@ Where things are. What it does, its settings, demo keys and known limits: [READM
 | File | What it does | Connects to |
 | --- | --- | --- |
 | `WebCloudRenderer.gd` | The node you add. In order: settings, start-up and baking, building viewports and quad, quality, fades and "settled" signals, per frame, floating origin, lighting, gameplay queries. | Data, baker, both shaders, your camera, sun and sky material |
-| `WebCloudData.gd` | The baked resource: generation settings, stored bytes, 3D textures, and distance and density lookups on the CPU. | Filled by the baker; read by the renderer and demo |
+| `WebCloudData.gd` | The baked resource: generation settings, stored bytes, 3D textures, and distance and density lookups on the CPU. `get_scaled()` makes a resized view of it that shares the bytes. | Filled by the baker; read by the renderer and demo |
 | `WebCloudBaker.gd` | Makes the data in stages: scatter blobs, mid-level deck, distance field, detail noise. Pauses between frames when given a SceneTree. | Used by the renderer and `tools/bake_clouds.gd` |
 | `WebCloudPatches.gd` | The no-repeat sky for CPU queries, and its shader values. | Used by the renderer; same maths as `web_cloud_shape.gdshaderinc` |
 | `WebCloudRain.gd` | Weather settings and presets; storm strength by rank. | `resRain` on the renderer |
@@ -39,7 +39,7 @@ Where things are. What it does, its settings, demo keys and known limits: [READM
 | `shaders/web_cloud_shadow.gdshaderinc` | Cloud and dust shadows on meshes. | Included by the composite |
 | `shaders/web_cloud_front.gdshaderinc` | Where the dust wall is and how to sample it. | Included by the march and the shadow file |
 | `baked/web_cloud_front.res`, `baked/web_cloud_front_b.res` | Two dust wall shapes. Generated. | |
-| `baked/web_cloud_stratocumulus.res`, `baked/web_cloud_altocumulus.res` | The other cloud types. Generated. | |
+| `baked/web_cloud_stratocumulus.res`, `baked/web_cloud_altocumulus.res`, `baked/web_cloud_cumulonimbus.res` | The other cloud types. Generated. | |
 | `baked/web_cloud_data.res` | The shipped cumulus bake. Generated: remake it, don't edit it. | |
 
 Keep in step: that image layout (`vc2iColorSize` in the renderer, march and composite); the light array size (`intShaderLights` in the renderer, `intMaxLights` in the march); the
@@ -108,11 +108,13 @@ Names carry a type prefix (`flt`, `int`, `bol`, `vc3`, `nod`, `res`); keep to th
 - **Cloud amount, height, towers, tile size:** the settings in `WebCloudData.gd`, then bake again.
   Changing them on data that is already baked does nothing until it is rebaked.
 - **Cloud shapes themselves:** `_scatter_and_splat()` and `_add_deck()` (cumulus), `_lay_sheet()`
-  (stratocumulus) and `_lay_puff_rows()` (altocumulus) in `WebCloudBaker.gd`. **A new type:** add it to
+  (stratocumulus), `_lay_puff_rows()` (altocumulus) and `_build_giant()` (thunderclouds) in `WebCloudBaker.gd`. **A new type:** add it to
   `CloudType` and `make()` in `WebCloudData.gd`, then to `bake()`.
 - **Rain look and light:** `march_rain()` in the march. **Which clouds rain:** `make()` in `WebCloudWeather.gd` (then
   `tools/bake_clouds.gd -- weather`) and `storm_of_rank()`. **Dark ground, meshes in rain:** `under_cloud()` and `rain_before()` in
   the composite.
+- **Cloud size:** `fltCloudScale` on the renderer and `get_scaled()` in `WebCloudData.gd`. The renderer draws and asks `_resDrawn`,
+  the resized copy, never `resCloudData` directly.
 - **Look (density, wisps, haze):** the Look settings on the renderer, then `cloud_density()` in the march.
 - **Anime style:** `anime_shade()` and the `bolAnime` branch in the march; outlines are `ink_at()` in the
   composite. **Other styles:** where `intStyle` is read in the renderer.

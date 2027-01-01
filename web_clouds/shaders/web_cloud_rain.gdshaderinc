@@ -7,6 +7,7 @@ uniform sampler2D texRainMap : filter_linear, repeat_disable;
 uniform vec2 vc2RainMapCentre = vec2(0.0);   // scene position of the map's middle
 uniform float fltRainMapSize = 64000.0;
 uniform float fltRainTop = 1800.0;           // no rain starts above this
+uniform float fltRainBase = 1000.0;          // height of the lowest cloud bases
 uniform float fltRainFloor = 0.0;            // and none falls below this
 uniform float fltRainThickness = 1.0;
 uniform vec2 vc2RainSlant = vec2(0.0);       // metres sideways per metre fallen
@@ -41,9 +42,10 @@ float rain_below(float fltY, float fltBaseShare) {
 	return 1.0 - smoothstep(fltBase - 400.0, fltBase + 150.0, fltY);
 }
 
-// Where sunlight reaching a place under the clouds came through them.
+// Where sunlight reaching a place under the clouds came through them, as a
+// place in the map (which is drawn for the height of the slab's bottom).
 vec2 rain_sun_entry(vec3 vc3P) {
-	return vc3P.xz + vc3RainSunDir.xz * (max(fltCloudBottom - vc3P.y, 0.0) / max(vc3RainSunDir.y, 0.06));
+	return vc3P.xz + vc3RainSunDir.xz * ((fltCloudBottom - vc3P.y) / max(vc3RainSunDir.y, 0.06));
 }
 
 // Part of a ray that can have rain in it; x > y = none.

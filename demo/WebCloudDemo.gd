@@ -6,7 +6,7 @@ extends Node3D
 ## V escort ship on/off, F debug view, K SDF skipping on/off, O cloud shadows, arrows = sun,
 ## H hide HUD, G next viewpoint, P freighter on/off (it ploughs through the clouds),
 ## X blast at the crosshair, L repeating sky on/off,
-## C cloud type (cumulus, stratocumulus, altocumulus).
+## C cloud type (cumulus, stratocumulus, altocumulus, storm sky).
 ## Run with `-- --capture=<dir>` to save a set of screenshots and quit.
 
 @onready var nodCamera: Camera3D = $FlyCamera
@@ -30,6 +30,7 @@ var strTypePathArray: Array[String] = [
 	"res://web_clouds/baked/web_cloud_data.res",
 	"res://web_clouds/baked/web_cloud_stratocumulus.res",
 	"res://web_clouds/baked/web_cloud_altocumulus.res",
+	"res://web_clouds/baked/web_cloud_cumulonimbus.res",
 ]
 var dicViewpointArray: Array[Dictionary] = []
 var intViewpointIndex: int = 0
@@ -196,7 +197,7 @@ func _change_type(intType: int) -> void:
 	await nodClouds.change_clouds(load(strTypePathArray[intType]))
 	# Keep the freighter in the cloud: half sunk in the top of the layer.
 	if nodFreighter:
-		vc3FreighterCentre.y = [fltCumulusFreighterY, 1330.0, 4560.0][nodClouds.resCloudData.intType]
+		vc3FreighterCentre.y = [fltCumulusFreighterY, 1330.0, 4560.0, fltCumulusFreighterY][nodClouds.resCloudData.intType]
 	_rise_clear()
 
 

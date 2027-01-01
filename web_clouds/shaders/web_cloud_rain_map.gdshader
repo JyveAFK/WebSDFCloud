@@ -16,8 +16,7 @@ uniform float fltCover = 0.3;
 uniform float fltStrength = 0.8;
 uniform float fltShadeScale = 1.0;  // size of the clouds against cumulus
 
-const float fltMostWater = 6000.0;
-const float fltMaxRay = 14000.0;
+uniform float fltMostWater = 6000.0;
 
 // Keep in step with WebCloudRain.storm_of_rank().
 float storm_of_rank(float fltRank) {
@@ -56,7 +55,7 @@ void fragment() {
 	// Sunlight, along its slanting way through the real cloud shapes.
 	float fltSun = 0.0;
 	if (vc3SunDir.y > 0.02) {
-		float fltLength = min((fltCloudTop - fltCloudBottom) / vc3SunDir.y, fltMaxRay);
+		float fltLength = min((fltCloudTop - fltCloudBottom) / vc3SunDir.y, max(14000.0, (fltCloudTop - fltCloudBottom) * 2.0));
 		float fltStep = fltLength / 14.0;
 		float fltOptical = 0.0;
 		for (int intI = 0; intI < 14; intI++) {

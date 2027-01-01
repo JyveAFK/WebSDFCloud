@@ -2,7 +2,7 @@ extends SceneTree
 ## Offline bake: godot --headless --path <project> --script res://tools/bake_clouds.gd -- [seed]
 ## Writes res://web_clouds/baked/web_cloud_data.res
 ##
-## Other cloud types: ... -- stratocumulus [seed]   or   ... -- altocumulus [seed]
+## Other cloud types: ... -- stratocumulus [seed]   ... -- altocumulus [seed]   or   ... -- cumulonimbus [seed]
 ## Writes res://web_clouds/baked/web_cloud_<type>.res
 ##
 ## Storm map only, in every saved bake (their clouds stay as they are): ... -- weather
@@ -21,7 +21,7 @@ func _run() -> void:
 		quit()
 		return
 	if strArgArray.size() > 0 and strArgArray[0] == "weather":
-		for strName: String in ["web_cloud_data", "web_cloud_stratocumulus", "web_cloud_altocumulus"]:
+		for strName: String in ["web_cloud_data", "web_cloud_stratocumulus", "web_cloud_altocumulus", "web_cloud_cumulonimbus"]:
 			var strFile := "res://web_clouds/baked/%s.res" % strName
 			var resOld: WebCloudData = load(strFile)
 			resOld.intWeatherByteArray = WebCloudWeather.make(resOld)
