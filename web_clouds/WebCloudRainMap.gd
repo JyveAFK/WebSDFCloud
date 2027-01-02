@@ -81,7 +81,7 @@ func update(nodClouds: WebCloudRenderer, vc3CamPos: Vector3, vc3SunDir: Vector3)
 	# A storm on the move is drawn again every so many metres, or as it grows.
 	var varStormNow: Variant = null
 	if nodStorm != null:
-		varStormNow = [nodStorm, (nodStorm.global_position + nodClouds.vc3WorldOffset).snappedf(fltStormStep), nodStorm.global_rotation.snappedf(0.005), snappedf(nodStorm.fltGrowth, 0.004), snappedf(nodStorm.fltStrength, 0.02)]
+		varStormNow = [nodStorm, (nodStorm.global_position + nodClouds.vc3WorldOffset).snappedf(fltStormStep), nodStorm.global_rotation.snappedf(0.005), snappedf(nodStorm.fltGrowth, 0.004), snappedf(nodStorm.fltStrength, 0.02), nodStorm.get_bend()]
 	if varStormNow != _varLastStorm:
 		_varLastStorm = varStormNow
 		bolDraw = true
