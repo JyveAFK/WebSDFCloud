@@ -115,7 +115,10 @@ func bake_storm(resStorm: WebCloudStormData) -> void:
 	var resRng := RandomNumberGenerator.new()
 	resRng.seed = resStorm.intSeed + 7
 	# The same seed at every stage, so each grows out of the one before.
-	await _build_giant(resStorm, fltFieldArray, resRng, Vector2(resStorm.fltTileSize * 0.5, resStorm.fltFrontMargin), Vector2(0.0, -1.0), resStorm.fltGiantSize, resStorm.intStage == WebCloudStormData.Stage.ANVIL)
+	if resStorm.bolWall:
+		await _build_wall(resStorm, fltFieldArray)
+	else:
+		await _build_giant(resStorm, fltFieldArray, resRng, Vector2(resStorm.fltTileSize * 0.5, resStorm.fltFrontMargin), Vector2(0.0, -1.0), resStorm.fltGiantSize, resStorm.intStage == WebCloudStormData.Stage.ANVIL)
 	# How tall it came out.
 	var intRow := resStorm.intSizeX
 	for intY in range(resStorm.intSizeY - 1, -1, -1):
@@ -347,7 +350,8 @@ func _build_giant(resData: WebCloudData, fltFieldArray: PackedFloat32Array, resR
 		var fltR := (3100.0 if bolMain else resRng.randf_range(1400.0, 2100.0)) * fltSize
 		var fltTop := resData.fltAnvilHeight if bolMain else lerpf(8200.0, 3800.0, float(intTower - 1) / (intTowers - 1)) * resData.fltAnvilHeight / 11200.0 * resRng.randf_range(0.85, 1.1)
 		var fltY := fltBase + fltR * 0.5
-		while fltY < fltTop:
+		# A narrow tower shrinks to nothing before it gets there: end it while it shows.
+		while fltY < fltTop and fltR > 250.0:
 			var fltUp := (fltY - fltBase) / (resData.fltAnvilHeight - fltBase)
 			var vc2Middle := vc2Foot + vc2High * 1500.0 * fltUp * fltUp + Vector2(resRng.randf_range(-0.12, 0.12), resRng.randf_range(-0.12, 0.12)) * fltR
 			_splat_sphere(resData, fltFieldArray, Vector4(vc2Middle.x, fltY, vc2Middle.y, fltR), fltBase)
@@ -375,6 +379,50 @@ func _build_giant(resData: WebCloudData, fltFieldArray: PackedFloat32Array, resR
 		var vc2Out := Vector2.from_angle(resRng.randf() * TAU) * resRng.randf_range(0.0, 1100.0) * fltSize
 		_splat_sphere(resData, fltFieldArray, Vector4(vc2Crown.x + vc2Out.x, resData.fltAnvilHeight + 700.0, vc2Crown.y + vc2Out.y, resRng.randf_range(800.0, 1300.0) * fltSize), fltBase, resRng.randf_range(600.0, 950.0))
 	await _maybe_yield()
+
+
+## Five storms in a row, a low bank that joins them, and lower cloud trailing
+## behind. Everything wraps round in X, so the piece fits on to itself.
+func _build_wall(resStorm: WebCloudStormData, fltFieldArray: PackedFloat32Array) -> void:
+	var fltGrown := resStorm.fltGiantSize
+	var fltBase := resStorm.fltCumulusBase
+	var intStorms := 5
+	for intCell in intStorms:
+		# Each with its own dice, so it is the same storm at every stage.
+		var resRng := RandomNumberGenerator.new()
+		resRng.seed = resStorm.intSeed * 100 + intCell
+		var fltSize: float = [0.95, 0.68, 0.82, 0.62, 0.76][intCell] * resRng.randf_range(0.93, 1.07)
+		var vc2At := Vector2((intCell + 0.5 + resRng.randf_range(-0.16, 0.16)) / intStorms * resStorm.fltTileSize, resStorm.fltFrontMargin + resRng.randf_range(-700.0, 700.0))
+		await _build_giant(resStorm, fltFieldArray, resRng, vc2At, Vector2(0.0, -1.0), fltSize * lerpf(fltGrown, 1.0, 0.15), resStorm.intStage == WebCloudStormData.Stage.ANVIL)
+		_set_progress("Building the storm", float(intCell + 1) / (intStorms + 1))
+	var resRng := RandomNumberGenerator.new()
+	resRng.seed = resStorm.intSeed * 100 + 50
+	for intLump in 70:
+		var fltR := resRng.randf_range(900.0, 1500.0) * lerpf(0.5, 1.0, fltGrown)
+		var fltZ := resStorm.fltFrontMargin + resRng.randf_range(-2300.0, 1800.0)
+		_splat_sphere(resStorm, fltFieldArray, Vector4(resRng.randf() * resStorm.fltTileSize, fltBase + fltR * resRng.randf_range(0.3, 0.55), fltZ, fltR), fltBase)
+	if resStorm.intStage == WebCloudStormData.Stage.HEAP:
+		return
+	# Cloud heaped up between the storms, to a height that rises and falls along
+	# the line, so it is one mass and not a row of pillars.
+	var bolFull := resStorm.intStage == WebCloudStormData.Stage.ANVIL
+	var intHeaps := 30
+	for intHeap in intHeaps:
+		var fltX := (intHeap + resRng.randf_range(0.1, 0.9)) / intHeaps
+		var fltWave := 0.5 + 0.3 * sin(fltX * TAU * 2.0 + 0.7) + 0.2 * sin(fltX * TAU * 5.0 + 2.1)
+		var fltTop := (lerpf(6200.0, 10200.0, fltWave) if bolFull else lerpf(2800.0, 5600.0, fltWave)) * resRng.randf_range(0.9, 1.08)
+		var fltR := resRng.randf_range(1250.0, 1900.0) * (1.0 if bolFull else 0.8)
+		var fltZ := resStorm.fltFrontMargin + resRng.randf_range(-900.0, 1300.0)
+		var fltY := fltBase + fltR * 0.4
+		while fltY < fltTop:
+			var fltUp := (fltY - fltBase) / (fltTop - fltBase)
+			_splat_sphere(resStorm, fltFieldArray, Vector4(fltX * resStorm.fltTileSize + resRng.randf_range(-500.0, 500.0), fltY, fltZ - 900.0 * fltUp * fltUp + resRng.randf_range(-450.0, 450.0), fltR * resRng.randf_range(0.75, 1.1) * lerpf(1.1, 0.75, fltUp)), fltBase)
+			fltY += fltR * resRng.randf_range(0.4, 0.65)
+		await _maybe_yield()
+	for intLump in 110:
+		var fltBack := resRng.randf()
+		var fltR := resRng.randf_range(900.0, 1500.0) * lerpf(1.0, 0.7, fltBack) * fltGrown
+		_splat_sphere(resStorm, fltFieldArray, Vector4(resRng.randf() * resStorm.fltTileSize, fltBase + fltR * 0.3, resStorm.fltFrontMargin + 1500.0 + fltBack * 4300.0, fltR), fltBase, fltR * lerpf(1.1, 0.6, fltBack))
 
 
 # --- Stratocumulus: lumps packed side by side into one low sheet.

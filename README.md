@@ -188,6 +188,19 @@ nodStorm.grow_to(1.0, 60.0)         # over a minute; growth_finished says when
 - It uses the renderer's one slot for moving shapes, so it replaces a `WebCloudFront` dust wall: the nearest is drawn.
 - Close to it, the frame costs about twice as much (software rendering, storm filling the view); from 22 km, about the same.
 
+### A storm wall
+
+`WebCloudStormWall` is a line of thunderclouds, as along a cold front. It is used like a `WebCloudStorm` and grows the same way.
+The line runs along its X axis and travels along -Z.
+
+- `fltLength` is how long it is (80 km to start with). One baked piece of 24 km, with five storms, is drawn end to end, so length
+  costs no memory. Both ends taper off.
+- `fltBow`, `fltWander` and `fltHeightVariation` bend the line and vary its height, so the repeats don't show.
+- The rain is hardest under its front and eases off behind.
+- `tools/bake_clouds.gd -- wall <seed>` bakes another piece. The three files take 2.8 MB.
+- It costs more than a single storm, as it fills more of the view. In software rendering: about 390 ms a frame alone from 26 km,
+  530 ms close up, and 1070 ms close up behind a full sky of clouds (that sky alone is about 300 ms).
+
 `get_sunlight(position)` on the renderer says how much sun gets through all clouds to a place, 0 to 1. With rain, the renderer
 also uses it to turn down the sun's highlight on water (`light_specular` of the sun) when cloud covers it. Turn that off with
 `bolDimSunGlint`.
@@ -332,8 +345,8 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 | Arrows | Move the sun (left/right azimuth, up/down elevation) |
 | H | Hide HUD |
 
-In the rain demo: **1** to **4** weather, **5** your saved weather, **0** dry, **C** cloud type, **T** a single storm
-(with these clouds, then alone, then none), **U** sliders, **J** moves the sun
+In the rain demo: **1** to **4** weather, **5** your saved weather, **0** dry, **C** cloud type, **T** a single storm,
+then it alone, then a storm wall, then the wall alone, then none, **U** sliders, **J** moves the sun
 (behind the rain, behind you, to the side, overhead), **V** quality, and **G**, **Y**, **L**, arrows and **H** as above.
 
 The grey "ladder" ships are placed 60 m in front of the cloud, then 30, 90 and 250 m inside it, so you can see the soft and hard depth modes side by side.

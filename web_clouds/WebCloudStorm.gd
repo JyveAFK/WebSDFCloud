@@ -55,7 +55,7 @@ func _init() -> void:
 func _ready() -> void:
 	add_to_group(strGroup)
 	if resStageArray.is_empty():
-		for strPath in strStagePathArray:
+		for strPath in get_stage_paths():
 			resStageArray.append(load(strPath))
 	for resStage in resStageArray:
 		if not resStage.is_baked() or not resStageArray[0].is_compatible_with(resStage):
@@ -67,6 +67,10 @@ func _ready() -> void:
 	_apply_growth()
 	print("[WebClouds] Storm %s ready, %d stages" % [name, resStageArray.size()])
 	front_ready.emit()
+
+
+func get_stage_paths() -> Array[String]:
+	return strStagePathArray
 
 
 ## Grows (or shrinks) to a size over some seconds.
@@ -157,4 +161,4 @@ func _base_density(vc3ScenePos: Vector3) -> float:
 		var vc3In := _lower(vc3Local, _vc2Rise[intShape])
 		if AABB(resData.get_box_min(), resData.get_box_size()).has_point(vc3In):
 			fltSum += resData._sample_bytes(resData.intShapeByteArray, 2, 1, resData._to_volume(vc3In)) * (1.0 - fltMorph if intShape == 0 else fltMorph)
-	return fltSum * fltStrength
+	return fltSum * fltStrength * _get_share(vc3Local)

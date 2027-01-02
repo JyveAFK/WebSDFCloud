@@ -38,13 +38,19 @@ float storm_density(vec3 vc3P) {
 	return inside_front(vc3Local) ? sample_front(vc3Local).y : 0.0;
 }
 
-// Keep in step with WebCloudStorm.get_core().
+// Keep in step with get_core() of WebCloudStorm and WebCloudStormWall.
 float storm_core(vec2 vc2Flat) {
 	float fltSum = 0.0;
 	for (int intI = 0; intI < 4; intI++) {
 		fltSum += storm_density(vec3(vc2Flat.x, fltStormBase + 300.0 + 600.0 * float(intI), vc2Flat.y));
 	}
-	return smoothstep(0.05, 0.65, fltSum * 0.25);
+	float fltCore = smoothstep(0.05, 0.65, fltSum * 0.25);
+	if (fltFrontRepeat > 0.0) {
+		// A storm wall pours at its front and eases off behind.
+		vec3 vc3Local = to_front(vec3(vc2Flat.x, fltStormBase, vc2Flat.y));
+		fltCore *= mix(1.0, 0.5, smoothstep(0.0, 6000.0, vc3Local.z - front_warp(vc3Local.x).x));
+	}
+	return fltCore;
 }
 
 // Keep in step with WebCloudRain.storm_of_rank().

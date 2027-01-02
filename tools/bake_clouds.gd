@@ -12,6 +12,7 @@ extends SceneTree
 ##
 ## The single storm, all stages: ... -- storm [seed]
 ## Writes res://web_clouds/baked/web_cloud_storm_<stage>.res
+## The same for a piece of the storm wall: ... -- wall [seed]
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -23,11 +24,13 @@ func _run() -> void:
 		await _bake_front(strArgArray)
 		quit()
 		return
-	if strArgArray.size() > 0 and strArgArray[0] == "storm":
+	if strArgArray.size() > 0 and strArgArray[0] in ["storm", "wall"]:
 		for strStage: String in WebCloudStormData.Stage.keys():
-			var resStorm := WebCloudStormData.make_stage(WebCloudStormData.Stage[strStage], int(strArgArray[1]) if strArgArray.size() > 1 else 1)
+			var intStage: WebCloudStormData.Stage = WebCloudStormData.Stage[strStage]
+			var intSeed := int(strArgArray[1]) if strArgArray.size() > 1 else 1
+			var resStorm := WebCloudStormData.make_wall_stage(intStage, intSeed) if strArgArray[0] == "wall" else WebCloudStormData.make_stage(intStage, intSeed)
 			await WebCloudBaker.new(null, 0).bake_storm(resStorm)
-			var strFile := "res://web_clouds/baked/web_cloud_storm_%s.res" % strStage.to_lower()
+			var strFile := "res://web_clouds/baked/web_cloud_%s_%s.res" % [strArgArray[0], strStage.to_lower()]
 			print("[WebClouds] Saved %s (error %d)" % [strFile, ResourceSaver.save(resStorm, strFile, ResourceSaver.FLAG_COMPRESS)])
 		quit()
 		return
