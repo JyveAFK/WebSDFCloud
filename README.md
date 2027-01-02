@@ -350,6 +350,22 @@ fast. In dry air they shrink and go. Dust walls and the `DUSTY` style stay dry.
 * It draws on canvas layer -1, above the 3D view and below your interface.
 * It costs nothing while dry. Wet, it copies the picture once and draws only the pixels under each drop.
 
+## Wet ground
+
+`get_wet_map()` on the renderer gives a ground shader what it needs to get wet under the rain: the weather map seen
+from above and how to read it. [NoisyTerrain](https://github.com/JyveAFK/NoisyTerrain) uses it for dark ground,
+puddles and a sheen toward the sun (`wet.gdshaderinc` there).
+
+## Water, haze and Forward+
+
+* `bolWater` and `fltWaterHeight`: see-through water is not in the depth texture, so tell the clouds where it is.
+* `fltShadowHaze`: haze or fog per metre, so cloud shadows darken the land and not the haze in front of it.
+
+## Faster on weak graphics cards
+
+`bolSpread` works out a quarter of the cloud picture each frame and keeps the rest from earlier frames. Edges get a
+little softer. It pauses by itself while a storm, dust wall, fog lights or pushers show.
+
 ## A steady frame rate, and web builds
 
 Set `intHoldFps` on the renderer (0 = off) to hold a frame rate. It caps the game there, and while frames run late

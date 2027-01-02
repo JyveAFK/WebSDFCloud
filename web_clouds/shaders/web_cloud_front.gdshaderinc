@@ -66,13 +66,13 @@ vec3 sample_front(vec3 vc3Local) {
 	vc3Local.z -= vc4Warp.x;
 	vec2 vc2Rise = vc2FrontRise * vc4Warp.y;
 	vec3 vc3Texels = vec3(textureSize(texFrontA, 0));
-	vec2 vc2Raw = texture(texFrontA, front_uvw(vc3Local, vc2Rise.x, vc3Texels)).rg;
+	vec2 vc2Raw = textureLod(texFrontA, front_uvw(vc3Local, vc2Rise.x, vc3Texels), 0.0).rg;
 	// A squashed shape is nearer than its baked distance says.
 	vc2Raw.r = (vc2Raw.r * 2.0 - 1.0) * min(vc2Rise.x, 1.0);
 	vec3 vc3Shape = vec3(vc2Raw, vc2Raw.r);
 	if (fltFrontMorph > 0.0) {
 		// Both shapes can hold dust mid-morph, so only the smaller distance is safe.
-		vec2 vc2Next = texture(texFrontB, front_uvw(vc3Local, vc2Rise.y, vc3Texels)).rg;
+		vec2 vc2Next = textureLod(texFrontB, front_uvw(vc3Local, vc2Rise.y, vc3Texels), 0.0).rg;
 		vc2Next.r = (vc2Next.r * 2.0 - 1.0) * min(vc2Rise.y, 1.0);
 		vc3Shape = vec3(min(vc2Raw.r, vc2Next.r), mix(vc2Raw, vc2Next, fltFrontMorph).yx);
 		if (bolFrontSolidMorph) {

@@ -62,6 +62,14 @@ enum CloudStyle { ANIME, FLUFFY, DUSTY }
 		_apply_quality()
 ## Cloud pass resolution relative to the screen.
 @export_range(0.2, 1.0, 0.05) var fltResolutionScale: float = 0.75
+## Work out a quarter of the cloud image each frame and keep the rest from the frames
+## before: about a third of the cost for nearly the same look. Needs bolTemporal. Not done
+## while a storm front, fog lights or pushers show, as those change too fast for it.
+@export var bolSpread: bool = false:
+	set(value):
+		if value != bolSpread:
+			bolSpread = value
+			reset_history()
 ## Blend with last frame (reprojected) for smooth, low-noise clouds.
 @export var bolTemporal: bool = true
 ## Store colour in half-float viewports (WebGL 2 needs EXT_color_buffer_half_float,
@@ -129,6 +137,13 @@ enum CloudStyle { ANIME, FLUFFY, DUSTY }
 @export_range(0.0, 0.02, 0.0001) var fltShadowDensity: float = 0.003
 ## Samples per pixel toward the sun (more = smoother shadow edges, slower).
 @export_range(2, 16) var intShadowSteps: int = 6
+## Haze or fog over the scene, per metre (like an Environment's fog_density). Shadows fade
+## with it, as they darken the land behind the haze and not the haze itself.
+@export var fltShadowHaze: float = 0.0
+## There is see-through water at fltWaterHeight (scene height): shadows then lie on
+## it instead of on the ground below.
+@export var bolWater: bool = false
+@export var fltWaterHeight: float = 0.0
 
 @export_group("Debug")
 ## Off = fixed-step march with no empty-space skipping, to measure the SDF's benefit.
@@ -213,6 +228,10 @@ var intMaxSteps: int = 96
 
 var _nodViewportArray: Array[SubViewport] = []
 var _resMarchMaterialArray: Array[ShaderMaterial] = []
+## With bolSpread: the quarter image drawn for each of the two viewports above.
+var _nodSpreadArray: Array[SubViewport] = []
+var _resResolveMaterialArray: Array[ShaderMaterial] = []
+var _bolSpreading: bool = false
 var _nodComposite: MeshInstance3D
 var _resCompositeMaterial: ShaderMaterial
 var _intFrame: int = 0
@@ -256,6 +275,7 @@ var _intLightSteps: int = 5
 var _intRainSteps: int = 40
 var _fltRainFall: float = 0.0
 ## Top-down weather map: tiny and never drawn until there is rain.
+var _dicWetMap: Dictionary = {}
 var _nodRainMap: WebCloudRainMap
 var _fltStepBase: float = 70.0
 var _objPace := WebCloudPace.new()
@@ -383,6 +403,8 @@ func _build_nodes() -> void:
 	_resMarchMaterialArray[0].set_shader_parameter("texHistory", _nodViewportArray[1].get_texture())
 	_resMarchMaterialArray[1].set_shader_parameter("texHistory", _nodViewportArray[0].get_texture())
 
+	if bolSpread:
+		_build_spread()
 	_resCompositeMaterial = ShaderMaterial.new()
 	_resCompositeMaterial.shader = load("res://web_clouds/shaders/web_cloud_composite.gdshader")
 	_resCompositeMaterial.render_priority = Material.RENDER_PRIORITY_MAX
@@ -396,6 +418,48 @@ func _build_nodes() -> void:
 	_nodComposite.custom_aabb = AABB(Vector3(-1.0e6, -1.0e6, -1.0e6), Vector3(2.0e6, 2.0e6, 2.0e6))
 	_nodComposite.extra_cull_margin = 16384.0
 	add_child(_nodComposite)
+
+
+## The viewports for bolSpread. Each sits inside the one it is for, so it is drawn first.
+func _build_spread() -> void:
+	for intIndex: int in 2:
+		var nodSpread: SubViewport = SubViewport.new()
+		nodSpread.name = "SpreadViewport"
+		nodSpread.transparent_bg = true
+		nodSpread.use_hdr_2d = bolHdrStorage
+		nodSpread.disable_3d = true
+		nodSpread.render_target_clear_mode = SubViewport.CLEAR_MODE_NEVER
+		nodSpread.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		nodSpread.size = Vector2i(8, 8)
+		_nodViewportArray[intIndex].add_child(nodSpread)
+		_nodSpreadArray.append(nodSpread)
+		var resMaterial: ShaderMaterial = ShaderMaterial.new()
+		resMaterial.shader = load("res://web_clouds/shaders/web_cloud_resolve.gdshader")
+		resMaterial.set_shader_parameter("texMarch", nodSpread.get_texture())
+		resMaterial.set_shader_parameter("texHistory", _nodViewportArray[1 - intIndex].get_texture())
+		_resResolveMaterialArray.append(resMaterial)
+
+
+## Changes between drawing the whole image each frame and a quarter of it: the
+## march moves into the small viewport, and the resolve takes its place.
+func _set_spreading(bolOn: bool) -> void:
+	if bolOn == _bolSpreading:
+		return
+	_bolSpreading = bolOn
+	_bolHistoryValid = false
+	if _nodSpreadArray.is_empty():
+		_build_spread()
+	for intIndex: int in 2:
+		var nodMarch: Node = (_nodSpreadArray[intIndex] if not bolOn else _nodViewportArray[intIndex]).get_node("MarchRect")
+		nodMarch.reparent(_nodSpreadArray[intIndex] if bolOn else _nodViewportArray[intIndex], false)
+		if bolOn:
+			var nodResolve: ColorRect = ColorRect.new()
+			nodResolve.name = "ResolveRect"
+			nodResolve.set_anchors_preset(Control.PRESET_FULL_RECT)
+			nodResolve.material = _resResolveMaterialArray[intIndex]
+			_nodViewportArray[intIndex].add_child(nodResolve)
+		else:
+			_nodViewportArray[intIndex].get_node("ResolveRect").free()
 
 
 func _enter_tree() -> void:
@@ -586,10 +650,14 @@ func _process(fltDelta: float) -> void:
 		_intFadeStartFrame = _intFrame + intFadeDelayFrames
 		print("[WebClouds] %s" % ("Faded out: cloud rendering paused" if bolHidden else "Cloud rendering resumed"))
 	if bolHidden:
+		_restore_sun_glint()
 		_apply_lighting(_resMarchMaterialArray[0])
 		return
 
 	_update_pace()
+	var vc3Eye: Vector3 = nodActiveCamera.global_position
+	_set_spreading(bolSpread and bolTemporal and not bolDebugSteps and get_front(vc3Eye) == null and _dicLastLights.is_empty()
+		and get_tree().get_node_count_in_group(WebCloudLight.strGroup) == 0 and WebPusher.collect(self, vc3Eye, false).is_empty())
 	var dicView := _compute_view(nodActiveCamera)
 	var vc2iWanted: Vector2i = dicView["vc2iSize"]
 	if vc2iWanted != vc2iCloudSize:
@@ -598,6 +666,11 @@ func _process(fltDelta: float) -> void:
 			# Colour, with half-size depth beside it (see web_cloud_march).
 			nodViewport.size = Vector2i(vc2iCloudSize.x + ((vc2iCloudSize.x + 1) >> 1), vc2iCloudSize.y)
 		_bolHistoryValid = false
+	if _bolSpreading:
+		var vc2iQuarter: Vector2i = Vector2i((vc2iCloudSize.x + 1) >> 1, (vc2iCloudSize.y + 1) >> 1)
+		for nodSpread: SubViewport in _nodSpreadArray:
+			# With rain, its image goes below the depth.
+			nodSpread.size = Vector2i(vc2iQuarter.x * 2, vc2iCloudSize.y if _get_rain_now() != null else vc2iQuarter.y)
 
 	var intCurrent := _intFrame % 2
 	var nodViewport := _nodViewportArray[intCurrent]
@@ -649,6 +722,21 @@ func _process(fltDelta: float) -> void:
 	_nodPusherArray = WebPusher.collect(self, trnCam.origin, false)
 	WebPusher.set_uniforms(resMaterial, _nodPusherArray)
 
+	resMaterial.set_shader_parameter("bolSpread", _bolSpreading)
+	if _bolSpreading:
+		# Across, so that two frames already touch every row and column.
+		var vc2iPixel: Vector2i = [Vector2i(0, 0), Vector2i(1, 1), Vector2i(1, 0), Vector2i(0, 1)][_intFrame % 4]
+		resMaterial.set_shader_parameter("vc2iSpreadPixel", vc2iPixel)
+		var resResolve: ShaderMaterial = _resResolveMaterialArray[intCurrent]
+		resResolve.set_shader_parameter("vc2iSpreadPixel", vc2iPixel)
+		resResolve.set_shader_parameter("vc2iColorSize", vc2iCloudSize)
+		resResolve.set_shader_parameter("vc3CamPos", trnCam.origin)
+		resResolve.set_shader_parameter("matCamBasis", trnCam.basis.orthonormalized())
+		resResolve.set_shader_parameter("matInvProjection", matProjection.inverse())
+		resResolve.set_shader_parameter("matPrevViewProj", _matPrevViewProj)
+		resResolve.set_shader_parameter("bolHistoryValid", _bolHistoryValid)
+		resResolve.set_shader_parameter("fltMaxDistance", fltMaxDistance)
+		_nodSpreadArray[intCurrent].render_target_update_mode = SubViewport.UPDATE_ONCE
 	nodViewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 	_resCompositeMaterial.set_shader_parameter("texCloud", nodViewport.get_texture())
@@ -656,6 +744,9 @@ func _process(fltDelta: float) -> void:
 	_resCompositeMaterial.set_shader_parameter("fltColorDecode", 1.0 if bolHdrStorage else 4.0)
 	_resCompositeMaterial.set_shader_parameter("fltCameraFar", nodActiveCamera.far)
 	_resCompositeMaterial.set_shader_parameter("bolSoftDepth", bolSoftDepth)
+	_resCompositeMaterial.set_shader_parameter("bolWater", bolWater)
+	_resCompositeMaterial.set_shader_parameter("fltWaterHeight", fltWaterHeight)
+	_resCompositeMaterial.set_shader_parameter("fltShadowHaze", fltShadowHaze)
 	_resCompositeMaterial.set_shader_parameter("fltInkStrength", fltInkStrength if intStyle == CloudStyle.ANIME and not bolDebugSteps else 0.0)
 	_resCompositeMaterial.set_shader_parameter("vc3InkColor", Vector3(colInk.r, colInk.g, colInk.b) * lerpf(0.25, 1.0, _fltDaylight))
 	_set_shadow_uniforms(nodFront)
@@ -770,6 +861,31 @@ func _update_rain(resMaterial: ShaderMaterial, vc3CamPos: Vector3, fltDelta: flo
 	resMaterial.set_shader_parameter("fltRainStreaks", resNow.fltStreaks)
 	resMaterial.set_shader_parameter("vc3StreakOffset", Vector3(fposmod(vc3WorldOffset.x / 2600.0, 1.0), _fltRainFall / 26000.0, fposmod(vc3WorldOffset.z / 2600.0, 1.0)))
 	_resCompositeMaterial.set_shader_parameter("fltGroundDark", resNow.fltGroundDarkness * _fltDaylight)
+
+
+## For a ground shader that gets wet: the weather map and how to read it, or an
+## empty Dictionary before the first rain. Once it stops, the last map stays.
+## "texture" (B = storm strength, R = sunlight that gets through), "centre" (scene
+## x, z), "size" (metres), "plane" (height it is drawn for), "top" and "slant" (rain
+## at a height lands slant * (top - height) downwind), "travel" (metres a second the
+## weather moves) and "raining".
+func get_wet_map() -> Dictionary:
+	if _nodRainMap == null or _nodRainMap.intDrawn == 0:
+		return {}
+	var resNow := _get_rain_now()
+	if resNow != null:
+		var dicHeights := _get_rain_heights()
+		var vc2Wind := Vector2(vc3Wind.x, vc3Wind.z)
+		var vc2Downwind := vc2Wind.normalized() if vc3Wind.length_squared() > 0.0001 else Vector2.RIGHT
+		var nodStorm := get_storm()
+		if nodStorm != null:
+			var vc3Way := -nodStorm.get_front_transform().basis.z * nodStorm.fltSpeed if nodStorm.bolMoving else Vector3.ZERO
+			vc2Wind = Vector2(vc3Way.x, vc3Way.z)
+		_dicWetMap = {"texture": _nodRainMap.get_texture(), "size": WebCloudRainMap.fltSize, "plane": dicHeights["fltPlane"],
+			"top": dicHeights["fltTop"], "slant": vc2Downwind * resNow.fltSlant, "travel": vc2Wind}
+	_dicWetMap["centre"] = _nodRainMap.vc2Centre
+	_dicWetMap["raining"] = resNow != null
+	return _dicWetMap
 
 
 ## The rain settings in force: resRain, or a single storm's own when there are

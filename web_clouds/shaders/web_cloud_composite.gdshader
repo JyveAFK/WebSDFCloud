@@ -21,6 +21,13 @@ uniform float fltCloudOpacity = 1.0;
 uniform float fltInkStrength = 0.0;
 uniform vec3 vc3InkColor = vec3(0.1, 0.14, 0.28);
 #include "res://web_clouds/shaders/web_cloud_shadow.gdshaderinc"
+// Haze already on the picture, per metre: shadows darken the land behind it, not the haze.
+uniform float fltShadowHaze = 0.0;
+// Haze is about this much brighter than sunlit land.
+const float fltHazeBrightness = 3.0;
+// Water is see-through, so it is not in the depth texture: its height, for the shadows and clouds on it.
+uniform bool bolWater = false;
+uniform float fltWaterHeight = 0.0;
 #include "res://web_clouds/shaders/web_cloud_rain.gdshaderinc"
 uniform float fltGroundDark = 0.75;  // how much darker meshes are under cloud
 
@@ -115,6 +122,15 @@ void fragment() {
 	vec4 vc4View = INV_PROJECTION_MATRIX * vec4(vc3Ndc, 1.0);
 	vec3 vc3ViewPos = vc4View.xyz / vc4View.w;
 	float fltSceneDist = length(vc3ViewPos);
+	if (bolWater && CAMERA_POSITION_WORLD.y > fltWaterHeight) {
+		// Looking down through the water: stop at its surface, not at the ground below.
+		float fltDown = -(INV_VIEW_MATRIX * vec4(vc3ViewPos / fltSceneDist, 0.0)).y;
+		float fltWaterDist = (CAMERA_POSITION_WORLD.y - fltWaterHeight) / max(fltDown, 1e-6);
+		if (fltWaterDist < fltSceneDist) {
+			vc3ViewPos *= fltWaterDist / fltSceneDist;
+			fltSceneDist = fltWaterDist;
+		}
+	}
 	bool bolSky = fltSceneDist >= fltCameraFar * 0.995;
 	// Cloud shadow on the mesh at this pixel (none on the sky).
 	float fltShadow = 0.0;
@@ -126,6 +142,13 @@ void fragment() {
 		// The weather map knows the shadow below the clouds already.
 		float fltAbove = smoothstep(fltRainBase - 400.0, fltRainBase + 200.0, vc3ScenePos.y);
 		fltShadow = mix(max(under_cloud(vc3ScenePos) * fltGroundDark * fltCloudOpacity, fltShadow), fltShadow, fltAbove);
+	}
+	if (fltShadow > 0.0 && fltShadowHaze > 0.0) {
+		// The share of this pixel's light that comes from the land. Worked out in
+		// light, where haze adds up, and not in the colours of a screen.
+		float fltClear = exp(-fltSceneDist * fltShadowHaze);
+		float fltLand = fltClear / (fltClear + fltHazeBrightness * (1.0 - fltClear));
+		fltShadow = 1.0 - pow(1.0 - (1.0 - pow(1.0 - fltShadow, 2.2)) * fltLand, 1.0 / 2.2);
 	}
 
 	// Colour: 4 weighted taps. The cloud image has y down like the screen.
@@ -203,6 +226,13 @@ void fragment() {
 			vc3Cloud += (1.0 - fltCloudAlpha) * vc4Rain.rgb;
 			fltCloudAlpha = 1.0 - (1.0 - fltCloudAlpha) * (1.0 - vc4Rain.a);
 		}
+#if CURRENT_RENDERER != RENDERER_COMPATIBILITY
+		// The clouds are made in the colours of a screen, which Compatibility turns
+		// into light by itself and blends as they are. Here that has to be done.
+		vec3 vc3Screen = vc3Cloud / max(fltCloudAlpha, 1e-4);
+		vc3Cloud = vc3Screen * (vc3Screen * (vc3Screen * 0.305306011 + 0.682171111) + 0.012522878) * fltCloudAlpha;
+		fltShadow = 1.0 - pow(1.0 - fltShadow, 2.2);
+#endif
 		float fltAlpha = fltShadow + fltCloudAlpha - fltShadow * fltCloudAlpha;
 		ALBEDO = vc3Cloud / max(fltAlpha, 1e-4);
 		ALPHA = fltAlpha;

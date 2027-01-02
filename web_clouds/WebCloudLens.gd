@@ -114,8 +114,8 @@ func _follow_camera(nodCamera: Camera3D, fltDelta: float) -> void:
 	_vc3LastCamera = vc3Here
 	_nodLastCamera = nodCamera
 	_vc3Wind = _vc3Wind.lerp(vc3Air, 1.0 - exp(-fltDelta * 5.0))
-	fltRainHere = nodClouds.get_rain(nodCamera.global_position)
-	fltCloudHere = nodClouds.get_cloud_water(nodCamera.global_position)
+	fltRainHere = nodClouds.get_rain(nodCamera.global_position) * nodClouds.fltOpacity
+	fltCloudHere = nodClouds.get_cloud_water(nodCamera.global_position) * nodClouds.fltOpacity
 
 
 func _add_water(nodCamera: Camera3D, fltDelta: float) -> void:
