@@ -50,6 +50,9 @@ enum CloudStyle { ANIME, FLUFFY, DUSTY }
 ## Rain and storms. Empty = dry clouds at no extra cost. Its settings can change
 ## while running; WebCloudRain.make() gives ready-made weather.
 @export var resRain: WebCloudRain
+## With rain: turn down the sun's highlight (its light_specular) when cloud covers
+## the place it reflects, or water keeps a bright patch under a storm.
+@export var bolDimSunGlint: bool = true
 
 @export_group("Quality")
 ## Ray march quality: steps per pixel (64 / 96 / 144) and shadow steps.
@@ -213,6 +216,10 @@ const intShaderLights := 6
 ## Billows on the front are stretched along the axes below 1.
 const vc3FrontStretch := Vector3(1.0, 0.75, 1.0)
 var _nodLastFront: WebCloudFront
+var _nodGlintLight: DirectionalLight3D
+var _fltGlintSaved: float = 1.0
+var _fltGlint: float = -1.0
+var _fltGlintTarget: float = 1.0
 var _vc3LastFrontPos: Vector3 = Vector3.ZERO
 ## Ships and blasts pushing cloud about this frame.
 var _nodPusherArray: Array[WebPusher] = []
@@ -610,7 +617,7 @@ func _set_shadow_uniforms(nodFront: WebCloudFront) -> void:
 	_resCompositeMaterial.set_shader_parameter("bolCloudShadows", bolCloudShadows)
 	if not bolCloudShadows:
 		return
-	if resRain == null:
+	if _get_rain_now() == null:
 		_set_volume_uniforms(_resCompositeMaterial)
 	_set_front_uniforms(_resCompositeMaterial, nodFront)
 	WebPusher.set_uniforms(_resCompositeMaterial, _nodPusherArray)
@@ -625,11 +632,14 @@ func _set_shadow_uniforms(nodFront: WebCloudFront) -> void:
 ## Rain this frame: keeps the weather map up to date and hands it to the march
 ## and the composite.
 func _update_rain(resMaterial: ShaderMaterial, vc3CamPos: Vector3, fltDelta: float) -> void:
-	var bolRain := resRain != null and bolCloudLayer
+	var resNow := _get_rain_now()
+	var bolRain := resNow != null
 	resMaterial.set_shader_parameter("bolRain", bolRain)
 	_resCompositeMaterial.set_shader_parameter("bolRain", bolRain)
+	_update_sun_glint(vc3CamPos, fltDelta, bolRain)
 	if not bolRain:
 		return
+	var dicHeights := _get_rain_heights()
 	_set_volume_uniforms(_resCompositeMaterial)
 	_resCompositeMaterial.set_shader_parameter("vc3SunDir", _vc3SunDirCurrent)
 	_nodRainMap.update(self, vc3CamPos, _vc3SunDirCurrent)
@@ -639,35 +649,131 @@ func _update_rain(resMaterial: ShaderMaterial, vc3CamPos: Vector3, fltDelta: flo
 	var vc2Downwind := Vector2(vc3Wind.x, vc3Wind.z).normalized() if vc3Wind.length_squared() > 0.0001 else Vector2.RIGHT
 	for resEach: ShaderMaterial in [resMaterial, _resCompositeMaterial]:
 		_nodRainMap.set_uniforms(resEach)
-		resEach.set_shader_parameter("fltRainBase", _resDrawn.fltCumulusBase - vc3WorldOffset.y)
-		resEach.set_shader_parameter("fltRainTop", WebCloudWeather.get_rain_top(_resDrawn) - vc3WorldOffset.y)
-		resEach.set_shader_parameter("fltRainFloor", resRain.fltGroundHeight - vc3WorldOffset.y)
-		resEach.set_shader_parameter("fltRainThickness", resRain.fltRainThickness)
-		resEach.set_shader_parameter("vc2RainSlant", vc2Downwind * resRain.fltSlant)
+		resEach.set_shader_parameter("fltRainPlane", dicHeights["fltPlane"])
+		resEach.set_shader_parameter("fltRainBase", dicHeights["fltBase"])
+		resEach.set_shader_parameter("fltRainTop", dicHeights["fltTop"])
+		resEach.set_shader_parameter("fltRainFloor", resNow.fltGroundHeight - vc3WorldOffset.y)
+		resEach.set_shader_parameter("fltRainThickness", resNow.fltRainThickness)
+		resEach.set_shader_parameter("vc2RainSlant", vc2Downwind * resNow.fltSlant)
 		resEach.set_shader_parameter("vc3RainSunDir", _vc3SunDirCurrent)
 	resMaterial.set_shader_parameter("intRainSteps", _intRainSteps)
-	resMaterial.set_shader_parameter("fltStormDark", resRain.fltCloudDarkness)
-	resMaterial.set_shader_parameter("fltAirDark", resRain.fltAirDarkness)
-	resMaterial.set_shader_parameter("fltRainGlow", resRain.fltSunGlow)
-	resMaterial.set_shader_parameter("fltRainStreaks", resRain.fltStreaks)
+	resMaterial.set_shader_parameter("fltStormDark", resNow.fltCloudDarkness)
+	resMaterial.set_shader_parameter("fltAirDark", resNow.fltAirDarkness)
+	resMaterial.set_shader_parameter("fltRainGlow", resNow.fltSunGlow)
+	resMaterial.set_shader_parameter("fltRainStreaks", resNow.fltStreaks)
 	resMaterial.set_shader_parameter("vc3StreakOffset", Vector3(fposmod(vc3WorldOffset.x / 2600.0, 1.0), _fltRainFall / 26000.0, fposmod(vc3WorldOffset.z / 2600.0, 1.0)))
-	_resCompositeMaterial.set_shader_parameter("fltGroundDark", resRain.fltGroundDarkness * _fltDaylight)
+	_resCompositeMaterial.set_shader_parameter("fltGroundDark", resNow.fltGroundDarkness * _fltDaylight)
+
+
+## The rain settings in force: resRain, or a single storm's own when there are
+## none. Null = dry.
+func _get_rain_now() -> WebCloudRain:
+	var nodStorm := get_storm()
+	if resRain != null and (bolCloudLayer or nodStorm != null):
+		return resRain
+	return nodStorm.get_rain_look() if nodStorm != null else null
+
+
+## The WebCloudStorm being drawn, or null.
+func get_storm() -> WebCloudStorm:
+	return _nodLastFront as WebCloudStorm if is_instance_valid(_nodLastFront) else null
+
+
+## Scene heights the weather map works with: fltPlane = below every cloud,
+## fltBase = the lowest bases, fltTop = no rain starts higher.
+func _get_rain_heights() -> Dictionary:
+	var fltPlane := INF
+	var fltBase := INF
+	var fltTop := -INF
+	if bolCloudLayer:
+		fltPlane = _resDrawn.fltCloudBottom - vc3WorldOffset.y
+		fltBase = _resDrawn.fltCumulusBase - vc3WorldOffset.y
+		fltTop = WebCloudWeather.get_rain_top(_resDrawn) - vc3WorldOffset.y
+	var nodStorm := get_storm()
+	if nodStorm != null:
+		fltPlane = minf(fltPlane, nodStorm.get_base_height() - 400.0)
+		fltBase = minf(fltBase, nodStorm.get_base_height())
+		fltTop = maxf(fltTop, nodStorm.get_base_height() + 400.0)
+	return {"fltPlane": fltPlane, "fltBase": fltBase, "fltTop": fltTop}
 
 
 ## Storm strength 0..1 of the rain at a scene position: 0 = dry. Worked out on
 ## the CPU from the same map, for sounds, drops on the camera and so on.
 func get_rain(vc3ScenePos: Vector3) -> float:
-	if resRain == null or not bolCloudLayer or _resDrawn == null:
+	var resNow := _get_rain_now()
+	if resNow == null or _resDrawn == null:
 		return 0.0
-	var vc3World := vc3ScenePos + vc3WorldOffset
-	var fltRainTop := WebCloudWeather.get_rain_top(_resDrawn)
+	var fltTop: float = _get_rain_heights()["fltTop"]
 	var vc2Downwind := Vector2(vc3Wind.x, vc3Wind.z).normalized() if vc3Wind.length_squared() > 0.0001 else Vector2.RIGHT
-	var vc2Source := Vector2(vc3World.x, vc3World.z) - vc2Downwind * resRain.fltSlant * maxf(fltRainTop - vc3World.y, 0.0)
-	var colMap := WebCloudPatches.sample_weather(_resDrawn, vc2Source) if is_never_repeating() else WebCloudWeather.sample(_resDrawn, vc2Source)
-	var fltStorm := resRain.storm_of_rank(colMap.g) * WebCloudWeather.get_core(_resDrawn, colMap)
-	var fltBase := lerpf(_resDrawn.fltCloudBottom, fltRainTop, colMap.a)
-	var fltRain := maxf(fltStorm - 0.1, 0.0) / 0.9
-	return fltRain * (1.0 - smoothstep(fltBase - 400.0, fltBase + 150.0, vc3World.y))
+	var vc2Back := vc2Downwind * resNow.fltSlant * maxf(fltTop - vc3ScenePos.y, 0.0)
+	var vc3Source := vc3ScenePos - Vector3(vc2Back.x, 0.0, vc2Back.y)
+	var fltStorm := 0.0
+	var fltBase := 0.0
+	if bolCloudLayer:
+		var vc2Source := Vector2(vc3Source.x + vc3WorldOffset.x, vc3Source.z + vc3WorldOffset.z)
+		var colMap := WebCloudPatches.sample_weather(_resDrawn, vc2Source) if is_never_repeating() else WebCloudWeather.sample(_resDrawn, vc2Source)
+		fltStorm = resNow.storm_of_rank(colMap.g) * WebCloudWeather.get_core(_resDrawn, colMap)
+		fltBase = lerpf(_resDrawn.fltCloudBottom, WebCloudWeather.get_rain_top(_resDrawn), colMap.a) - vc3WorldOffset.y
+	var nodStorm := get_storm()
+	if nodStorm != null:
+		var fltOwn := nodStorm.get_core(vc3Source) * nodStorm.get_rain_strength()
+		if fltOwn > fltStorm:
+			fltStorm = fltOwn
+			fltBase = nodStorm.get_base_height()
+	return maxf(fltStorm - 0.1, 0.0) / 0.9 * (1.0 - smoothstep(fltBase - 400.0, fltBase + 150.0, vc3ScenePos.y))
+
+
+## Share of the sunlight that gets through the clouds to a scene position, 0..1.
+func get_sunlight(vc3ScenePos: Vector3) -> float:
+	if _resDrawn == null or _vc3SunDirCurrent.y <= 0.02:
+		return 0.0
+	var fltOptical := 0.0
+	if bolCloudLayer:
+		var fltFrom := maxf((_resDrawn.fltCloudBottom - vc3WorldOffset.y - vc3ScenePos.y) / _vc3SunDirCurrent.y, 0.0)
+		var fltTo := minf((_resDrawn.fltCloudTop - vc3WorldOffset.y - vc3ScenePos.y) / _vc3SunDirCurrent.y, fltFrom + 20000.0)
+		var fltStep := maxf(fltTo - fltFrom, 0.0) / 14.0
+		for intI in 14:
+			var vc3At := vc3ScenePos + vc3WorldOffset + _vc3SunDirCurrent * (fltFrom + (intI + 0.5) * fltStep)
+			# The bake itself, as the weather map reads it, not the visible surface.
+			fltOptical += (WebCloudPatches.sample(_resDrawn, vc3At).y if is_never_repeating() else _resDrawn._sample_bytes(_resDrawn.intShapeByteArray, 2, 1, vc3At)) * fltStep
+	var nodFront := _nodLastFront if is_instance_valid(_nodLastFront) else null
+	if nodFront != null:
+		for intI in 20:
+			fltOptical += nodFront.get_front_density(vc3ScenePos + _vc3SunDirCurrent * (intI + 0.5) * 1500.0) * 1500.0
+	return exp(-fltOptical * fltShadowDensity)
+
+
+## The sun's reflection on water is drawn by the scene, which knows nothing of
+## the clouds, and darkening the picture afterwards leaves a flat grey patch. So
+## the sun's highlight is turned down by the cloud over the place it shows.
+func _update_sun_glint(vc3CamPos: Vector3, fltDelta: float, bolOn: bool) -> void:
+	var nodLight := get_sun_light()
+	if nodLight != _nodGlintLight:
+		_restore_sun_glint()
+	if not bolOn or not bolDimSunGlint or nodLight == null:
+		_restore_sun_glint()
+		return
+	if _nodGlintLight == null:
+		_nodGlintLight = nodLight
+		_fltGlintSaved = nodLight.light_specular
+		_fltGlint = -1.0
+	if _intFrame % 6 == 0 or _fltGlint < 0.0:
+		var fltHigh := maxf(vc3CamPos.y - (_get_rain_now().fltGroundHeight - vc3WorldOffset.y), 0.0)
+		var vc3There := vc3CamPos + Vector3(_vc3SunDirCurrent.x, 0.0, _vc3SunDirCurrent.z) * (fltHigh / maxf(_vc3SunDirCurrent.y, 0.05))
+		vc3There.y -= fltHigh
+		_fltGlintTarget = get_sunlight(vc3There)
+	_fltGlint = _fltGlintTarget if _fltGlint < 0.0 else move_toward(_fltGlint, _fltGlintTarget, fltDelta * 1.5)
+	nodLight.light_specular = _fltGlintSaved * _fltGlint
+
+
+func _exit_tree() -> void:
+	_restore_sun_glint()
+
+
+func _restore_sun_glint() -> void:
+	if _nodGlintLight != null and is_instance_valid(_nodGlintLight):
+		_nodGlintLight.light_specular = _fltGlintSaved
+	_nodGlintLight = null
 
 
 ## Wraps each axis into 0..fltPeriod (noise and tile patterns repeat there).
@@ -679,7 +785,7 @@ func _wrap_offset(vc3Offset: Vector3, fltPeriod: float) -> Vector3:
 # Storm front and fog lights
 # ---------------------------------------------------------------------------
 
-## The front that is drawn: the nearest visible WebCloudFront, or null.
+## The front that is drawn: the nearest visible WebCloudFront or WebCloudStorm, or null.
 func get_front(vc3Near: Vector3) -> WebCloudFront:
 	var nodBest: WebCloudFront = null
 	var fltBest := INF
@@ -708,6 +814,8 @@ func _set_front_uniforms(resMaterial: ShaderMaterial, nodFront: WebCloudFront) -
 	resMaterial.set_shader_parameter("vc3FrontBoxSize", resData.get_box_size())
 	resMaterial.set_shader_parameter("fltFrontSdfRange", resData.fltSdfRange)
 	resMaterial.set_shader_parameter("fltFrontStrength", nodFront.fltStrength)
+	resMaterial.set_shader_parameter("vc2FrontRise", nodFront.get_rise())
+	resMaterial.set_shader_parameter("fltFrontBase", resData.fltCumulusBase)
 
 
 ## Dust colour, billows and motion: only the march needs these.
@@ -725,6 +833,8 @@ func _set_front_look_uniforms(resMaterial: ShaderMaterial, nodFront: WebCloudFro
 	resMaterial.set_shader_parameter("fltFrontEdgeErosion", nodFront.fltEdgeErosion)
 	resMaterial.set_shader_parameter("fltFrontScaleLow", nodFront.fltDetailScaleLow)
 	resMaterial.set_shader_parameter("fltFrontScaleHigh", nodFront.fltDetailScaleHigh)
+	resMaterial.set_shader_parameter("bolFrontStorm", nodFront is WebCloudStorm)
+	resMaterial.set_shader_parameter("fltFrontShade", 1260.0 if nodFront is WebCloudStorm else 350.0)
 	resMaterial.set_shader_parameter("vc3FrontStretch", vc3FrontStretch)
 	resMaterial.set_shader_parameter("vc3FrontRollLow", nodFront.get_roll_offset(nodFront.fltDetailScaleLow, vc3FrontStretch, 1.0))
 	resMaterial.set_shader_parameter("vc3FrontRollHigh", nodFront.get_roll_offset(nodFront.fltDetailScaleHigh, vc3FrontStretch, 1.6))

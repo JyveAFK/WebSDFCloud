@@ -4,6 +4,7 @@ extends Node3D
 ## Keys: 1/2/3/4 weather (drizzle, steady, downpour, thunderstorm), 5 your saved
 ## weather, 0 dry, C cloud type (cumulus, storm sky, stratocumulus), Y cloud style, U sliders, G next viewpoint, J sun to its next
 ## place (behind the rain, behind you, to the side, overhead), L repeating sky on/off,
+## T a single storm growing ahead of you (again = alone in a clear sky, again = none),
 ## arrows = sun, V quality, H hide everything.
 ## Run with `-- --capture=<dir>` to save a set of screenshots and quit; add
 ## `--type=3` for the storm sky (the number in CloudType) and `--scale=2` for the size.
@@ -33,6 +34,7 @@ const strTypePathArray: Array[String] = [
 	"res://web_clouds/baked/web_cloud_cumulonimbus.res",
 ]
 const intTypeOrderArray: Array[int] = [WebCloudData.CloudType.CUMULUS, WebCloudData.CloudType.CUMULONIMBUS, WebCloudData.CloudType.STRATOCUMULUS]
+const strStormArray: Array[String] = ["none", "with these clouds", "alone"]
 const strSunArray: Array[String] = ["behind the rain", "behind you", "to the side", "overhead"]
 
 @onready var nodCamera: Camera3D = $FlyCamera
@@ -50,6 +52,8 @@ var resNoise := FastNoiseLite.new()
 var nodGround: Node3D
 var nodShipArray: Array[Node3D] = []
 var bolChangingClouds: bool = false
+var nodStorm: WebCloudStorm
+var intStormMode: int = 0
 var dicSliderArray: Dictionary = {}
 var nodNote: Label
 var bolFilling: bool = false
@@ -142,6 +146,32 @@ func _change_clouds(intType: int) -> void:
 	bolChangingClouds = false
 	_frame_storm()
 	_go_to_viewpoint(intViewpointIndex)
+
+
+## A storm where you are looking, crossing your view and growing from a small heap.
+## Each press goes on to the next: with these clouds, alone in a clear sky, none.
+func _next_storm() -> void:
+	intStormMode = (intStormMode + 1) % strStormArray.size()
+	nodClouds.bolCloudLayer = intStormMode != 2
+	nodClouds.reset_history()
+	print("[WebClouds] Placed storm: %s" % strStormArray[intStormMode])
+	if intStormMode == 0:
+		nodStorm.queue_free()
+		nodStorm = null
+		return
+	if nodStorm == null:
+		nodStorm = WebCloudStorm.new()
+		nodStorm.name = "PlacedStorm"
+		add_child(nodStorm)
+	var vc3Ahead := -nodCamera.global_transform.basis.z
+	vc3Ahead = Vector3(vc3Ahead.x, 0.0, vc3Ahead.z).normalized()
+	nodStorm.global_position = Vector3(nodCamera.global_position.x, nodGround.global_position.y, nodCamera.global_position.z) + vc3Ahead * 15000.0
+	nodStorm.rotation.y = atan2(-vc3Ahead.x, -vc3Ahead.z) + 1.2
+	nodStorm.fltGrowth = 0.0
+	nodStorm.grow_to(1.0, 40.0)
+	# It fades in by thickening, so it does not pop into view.
+	nodStorm.fltStrength = 0.02
+	create_tween().tween_property(nodStorm, "fltStrength", 1.0, 4.0)
 
 
 func _next_type() -> void:
@@ -279,7 +309,7 @@ func _add_ship(fltScale: float, colHull: Color) -> Node3D:
 func _build_panel() -> void:
 	var bolTouch := TouchControls.is_touch_device()
 	var vc2Screen := get_viewport().get_visible_rect().size
-	var intFont := roundi(minf(vc2Screen.x, vc2Screen.y) * 0.027) if bolTouch else 13
+	var intFont := roundi(minf(vc2Screen.x, vc2Screen.y) * 0.0235) if bolTouch else 13
 	nodPanel.visible = not bolTouch
 	var resBack := StyleBoxFlat.new()
 	resBack.bg_color = Color(0.05, 0.07, 0.1, 0.6)
@@ -297,6 +327,8 @@ func _build_panel() -> void:
 	(dicSliderArray["cloud_scale"][0] as HSlider).drag_ended.connect(_on_scale_dragged)
 	for varSlider: Array in varSliderArray:
 		_add_slider(nodColumn, varSlider[0], varSlider[1], 0.0, varSlider[2], intFont)
+	_add_slider(nodColumn, "storm_growth", "Placed storm: size", 0.0, 1.0, intFont)
+	_add_slider(nodColumn, "storm_rain", "Placed storm: rain", 0.0, 1.0, intFont)
 	_add_slider(nodColumn, "sun_height", "Sun height", -0.1, 1.5, intFont)
 	_add_slider(nodColumn, "sun_turn", "Sun direction", 0.0, TAU, intFont)
 	var nodSave := _add_row(nodColumn)
@@ -369,6 +401,12 @@ func _on_slider(fltValue: float, strKey: String) -> void:
 	match strKey:
 		"cloud_scale":
 			nodClouds.fltCloudScale = fltValue
+		"storm_growth":
+			if nodStorm != null:
+				nodStorm.grow_to(fltValue, 0.0)
+		"storm_rain":
+			if nodStorm != null:
+				nodStorm.fltRain = fltValue
 		"sun_height":
 			fltSunElevation = fltValue
 			_apply_sun()
@@ -388,6 +426,10 @@ func _fill_panel() -> void:
 		match strKey:
 			"cloud_scale":
 				fltValue = nodClouds.fltCloudScale
+			"storm_growth":
+				fltValue = nodStorm.fltGrowth if nodStorm != null else 0.0
+			"storm_rain":
+				fltValue = nodStorm.fltRain if nodStorm != null else 0.0
 			"sun_height":
 				fltValue = fltSunElevation
 			"sun_turn":
@@ -500,6 +542,8 @@ func _unhandled_input(objEvent: InputEvent) -> void:
 			strWeather = "dry"
 		KEY_C:
 			_next_type()
+		KEY_T:
+			_next_storm()
 		KEY_Y:
 			nodClouds.intStyle = (nodClouds.intStyle + 1) % WebCloudRenderer.CloudStyle.size() as WebCloudRenderer.CloudStyle
 		KEY_U:
@@ -558,7 +602,7 @@ func _process(fltDelta: float) -> void:
 	nodCamera.global_position.y = maxf(nodCamera.global_position.y, maxf(_height_at(vc3Over.x, vc3Over.z), 0.0) + 12.0)
 	if nodPanel.visible:
 		_fill_panel()
-	nodHud.text = "Weather: %s   |   %s x%.1f   |   rain here: %d%%   |   %.0f fps   |   sun %s   |   %s\n1-4 weather, 5 saved, 0 dry, C clouds, U sliders, J sun, G next view, Y style, L repeat, V quality, arrows sun, H hide" % [
+	nodHud.text = "Weather: %s   |   %s x%.1f   |   rain here: %d%%   |   %.0f fps   |   sun %s   |   %s\n1-4 weather, 5 saved, 0 dry, C clouds, T single storm, U sliders, J sun, G next view, Y style, L repeat, V quality, arrows sun, H hide" % [
 		strWeather, strTypeArray[nodClouds.resCloudData.intType], nodClouds.fltCloudScale, roundi(nodClouds.get_rain(nodCamera.global_position) * 100.0), 1000.0 / maxf(fltFrameMsec, 0.01),
 		strSunArray[intSunPlace] if intSunPlace >= 0 else "", WebCloudRenderer.Quality.keys()[nodClouds.intQuality].to_lower()]
 

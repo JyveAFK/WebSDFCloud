@@ -9,6 +9,8 @@ const intPixels := 512
 const fltSize := 64000.0
 ## The camera may move this far before the map follows.
 const fltFollowDistance := 2500.0
+## And a WebCloudStorm this far before it is drawn in its new place.
+const fltStormStep := 20.0
 
 ## Scene position of the middle. Kept on the map's own pixel grid in cloud
 ## space, so nothing shimmers when it moves.
@@ -19,6 +21,7 @@ var intDrawn: int = 0
 var _resMaterial: ShaderMaterial
 var _bolPlaced: bool = false
 var _dicLast: Dictionary = {}
+var _varLastStorm: Variant = null
 var _resLastData: WebCloudData
 var _vc3LastSun: Vector3 = Vector3.ZERO
 
@@ -59,12 +62,29 @@ func update(nodClouds: WebCloudRenderer, vc3CamPos: Vector3, vc3SunDir: Vector3)
 	if vc3SunDir.angle_to(_vc3LastSun) > 0.002:
 		_vc3LastSun = vc3SunDir
 		bolDraw = true
+	var resRain := nodClouds._get_rain_now()
+	var dicHeights := nodClouds._get_rain_heights()
+	var nodStorm := nodClouds.get_storm()
 	var dicNow := {
-		"fltCover": nodClouds.resRain.fltCover,
-		"fltStrength": nodClouds.resRain.fltStrength,
+		"fltCover": resRain.fltCover,
+		"fltStrength": resRain.fltStrength,
+		"bolTileClouds": nodClouds.bolCloudLayer,
+		"fltMapPlane": dicHeights["fltPlane"],
+		"fltMapRainTop": dicHeights["fltTop"],
+		"fltTileRainTop": WebCloudWeather.get_rain_top(_resLastData) - nodClouds.vc3WorldOffset.y,
 		"fltShadowDensity": nodClouds.fltShadowDensity,
 		"bolNoRepeat": nodClouds.is_never_repeating(),
 	}
+	if nodStorm != null:
+		dicNow["fltStormRain"] = snappedf(nodStorm.get_rain_strength(), 0.01)
+		dicNow["fltStormBase"] = nodStorm.get_base_height()
+	# A storm on the move is drawn again every so many metres, or as it grows.
+	var varStormNow: Variant = null
+	if nodStorm != null:
+		varStormNow = [nodStorm, (nodStorm.global_position + nodClouds.vc3WorldOffset).snappedf(fltStormStep), nodStorm.global_rotation.snappedf(0.005), snappedf(nodStorm.fltGrowth, 0.004), snappedf(nodStorm.fltStrength, 0.02)]
+	if varStormNow != _varLastStorm:
+		_varLastStorm = varStormNow
+		bolDraw = true
 	if dicNow != _dicLast:
 		_dicLast = dicNow
 		bolDraw = true
@@ -72,6 +92,7 @@ func update(nodClouds: WebCloudRenderer, vc3CamPos: Vector3, vc3SunDir: Vector3)
 		return
 	size = Vector2i(intPixels, intPixels)
 	nodClouds._set_volume_uniforms(_resMaterial)
+	nodClouds._set_front_uniforms(_resMaterial, nodStorm)
 	for strName: String in dicNow:
 		_resMaterial.set_shader_parameter(strName, dicNow[strName])
 	_resMaterial.set_shader_parameter("vc2MapCentre", vc2Centre)

@@ -9,6 +9,9 @@ extends SceneTree
 ##
 ## Storm fronts: ... -- front <seed> [output name]
 ## Writes res://web_clouds/baked/<output name>.res (default web_cloud_front)
+##
+## The single storm, all stages: ... -- storm [seed]
+## Writes res://web_clouds/baked/web_cloud_storm_<stage>.res
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -18,6 +21,14 @@ func _run() -> void:
 	var strArgArray := OS.get_cmdline_user_args()
 	if strArgArray.size() > 0 and strArgArray[0] == "front":
 		await _bake_front(strArgArray)
+		quit()
+		return
+	if strArgArray.size() > 0 and strArgArray[0] == "storm":
+		for strStage: String in WebCloudStormData.Stage.keys():
+			var resStorm := WebCloudStormData.make_stage(WebCloudStormData.Stage[strStage], int(strArgArray[1]) if strArgArray.size() > 1 else 1)
+			await WebCloudBaker.new(null, 0).bake_storm(resStorm)
+			var strFile := "res://web_clouds/baked/web_cloud_storm_%s.res" % strStage.to_lower()
+			print("[WebClouds] Saved %s (error %d)" % [strFile, ResourceSaver.save(resStorm, strFile, ResourceSaver.FLAG_COMPRESS)])
 		quit()
 		return
 	if strArgArray.size() > 0 and strArgArray[0] == "weather":

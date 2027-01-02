@@ -220,10 +220,11 @@ func get_front_distance(vc3ScenePos: Vector3) -> float:
 	if not bolReady or fltStrength <= 0.0:
 		return 1.0e9
 	var vc3Local := get_front_transform().affine_inverse() * vc3ScenePos
-	var fltDistance := resFrontData.get_signed_distance(vc3Local)
+	var vc2Rise := get_rise()
+	var fltDistance := resFrontData.get_signed_distance(_lower(vc3Local, vc2Rise.x)) * minf(vc2Rise.x, 1.0)
 	if resNextData != null:
 		# Mid-morph there is no exact surface; slide from one to the other.
-		fltDistance = lerpf(fltDistance, resNextData.get_signed_distance(vc3Local), get_morph_blend())
+		fltDistance = lerpf(fltDistance, resNextData.get_signed_distance(_lower(vc3Local, vc2Rise.y)) * minf(vc2Rise.y, 1.0), get_morph_blend())
 	return fltDistance
 
 
@@ -232,10 +233,22 @@ func get_front_density(vc3ScenePos: Vector3) -> float:
 	if not bolReady:
 		return 0.0
 	var vc3Local := get_front_transform().affine_inverse() * vc3ScenePos
-	var fltDensity := resFrontData.get_density(vc3Local)
+	var vc2Rise := get_rise()
+	var fltDensity := resFrontData.get_density(_lower(vc3Local, vc2Rise.x))
 	if resNextData != null:
-		fltDensity = lerpf(fltDensity, resNextData.get_density(vc3Local), get_morph_blend())
+		fltDensity = lerpf(fltDensity, resNextData.get_density(_lower(vc3Local, vc2Rise.y)), get_morph_blend())
 	return fltDensity * fltStrength
+
+
+## How far the two shapes are stretched upward from their bases (1 = as baked).
+func get_rise() -> Vector2:
+	return Vector2.ONE
+
+
+## Where in a stretched shape's bake a place of the front's own space is.
+func _lower(vc3Local: Vector3, fltRise: float) -> Vector3:
+	var fltBase := resFrontData.fltCumulusBase
+	return Vector3(vc3Local.x, fltBase + (vc3Local.y - fltBase) / fltRise, vc3Local.z) if fltRise != 1.0 and vc3Local.y > fltBase else vc3Local
 
 
 ## Offset of the billow noise in noise repeats, wrapped to 0..1. The pattern

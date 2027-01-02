@@ -31,7 +31,7 @@ const dicSceneArray: Array[Dictionary] = [
 		["Weather", [KEY_1, KEY_2, KEY_3, KEY_4, KEY_0]], ["Next view", KEY_G],
 		["Cloud type", KEY_C], ["Style", KEY_Y],
 		["Sun", KEY_J], ["Quality", KEY_V],
-		["Sliders", KEY_U],
+		["Storm", KEY_T], ["Sliders", KEY_U],
 	]},
 ]
 ## The boot splash in the project settings uses the same picture, colour and

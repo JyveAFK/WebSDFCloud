@@ -28,6 +28,8 @@ Where things are. What it does, its settings, demo keys and known limits: [READM
 | `WebCloudRain.gd` | Weather settings and presets; storm strength by rank. | `resRain` on the renderer |
 | `WebCloudWeather.gd` | Which clouds are storms: cloud groups, their ranks, cloud base heights, as one small picture per bake. | Called by the baker, or by the data for old bakes; read by the map shader and `get_rain()` |
 | `WebCloudRainMap.gd` | SubViewport with the top-down map around the camera; decides when to draw it again. | Made by the renderer, first, so it is drawn before the clouds |
+| `WebCloudStorm.gd` | One thundercloud to place, move and grow (extends `WebCloudFront`, uses its slot). | Found by the renderer; its rain goes into the weather map |
+| `WebCloudStormData.gd` | One growth stage of it (extends `WebCloudFrontData`). | Baked by `bake_storm()`, three ship in `baked/web_cloud_storm_*.res` |
 | `WebCloudFront.gd` | Dust wall node: movement, rolling, morphing between shapes, camera-inside effects, its own queries. | Its front data; found by the renderer |
 | `WebCloudFrontData.gd` | Baked shape of one dust wall: a single box that does not repeat. Extends `WebCloudData`. | Filled by `bake_front()` in the baker |
 | `WebCloudLight.gd` | Script for an `OmniLight3D` that also lights fog; `flash()`. | Found by the renderer |
@@ -43,7 +45,7 @@ Where things are. What it does, its settings, demo keys and known limits: [READM
 | `baked/web_cloud_data.res` | The shipped cumulus bake. Generated: remake it, don't edit it. | |
 
 Keep in step: that image layout (`vc2iColorSize` in the renderer, march and composite); the light array size (`intShaderLights` in the renderer, `intMaxLights` in the march); the
-storm maths (`storm_of_rank()` and `get_extinction()` in `WebCloudRain.gd`, `get_core()` in `WebCloudWeather.gd`, and the
+storm maths (`storm_of_rank()` and `get_extinction()` in `WebCloudRain.gd`, `get_core()` in `WebCloudWeather.gd` and `WebCloudStorm.gd`, and the
 rain shaders); the
 depth packing (`encode_depth()` in the march, `decode_depth()` in the composite, and
 `fltDepthEncodeMax` in both), and the `R` = distance, `G` = density layout shared by the data, the
@@ -115,6 +117,7 @@ Names carry a type prefix (`flt`, `int`, `bol`, `vc3`, `nod`, `res`); keep to th
   the composite.
 - **Cloud size:** `fltCloudScale` on the renderer and `get_scaled()` in `WebCloudData.gd`. The renderer draws and asks `_resDrawn`,
   the resized copy, never `resCloudData` directly.
+- **The single storm:** growth in `_apply_growth()`, shape in `_build_giant()`, its rain in `storm_core()` of the rain map shader.
 - **Look (density, wisps, haze):** the Look settings on the renderer, then `cloud_density()` in the march.
 - **Anime style:** `anime_shade()` and the `bolAnime` branch in the march; outlines are `ink_at()` in the
   composite. **Other styles:** where `intStyle` is read in the renderer.
