@@ -837,6 +837,7 @@ func _set_front_uniforms(resMaterial: ShaderMaterial, nodFront: WebCloudFront) -
 	resMaterial.set_shader_parameter("texFrontA", resData.get_shape_texture())
 	resMaterial.set_shader_parameter("texFrontB", (nodFront.resNextData if nodFront.resNextData != null else resData).get_shape_texture())
 	resMaterial.set_shader_parameter("fltFrontMorph", nodFront.get_morph_blend())
+	resMaterial.set_shader_parameter("bolFrontSolidMorph", nodFront is WebCloudStorm)
 	resMaterial.set_shader_parameter("matFrontInv", Projection(nodFront.get_front_transform().affine_inverse()))
 	var objBox := nodFront.get_draw_box()
 	resMaterial.set_shader_parameter("vc3FrontBoxMin", objBox.position)
@@ -860,8 +861,13 @@ func _set_front_look_uniforms(resMaterial: ShaderMaterial, nodFront: WebCloudFro
 	if nodFront == null:
 		return
 	resMaterial.set_shader_parameter("fltFrontSdfMargin", nodFront.resFrontData.get_sdf_margin())
-	resMaterial.set_shader_parameter("vc3FrontColor", Vector3(nodFront.colDust.r, nodFront.colDust.g, nodFront.colDust.b))
-	resMaterial.set_shader_parameter("fltFrontExtinction", nodFront.fltExtinction)
+	# A storm is cloud, so it takes the tint and haze of the clouds round it. A
+	# dust wall keeps its own.
+	var colFront := nodFront.colDust
+	if nodFront is WebCloudStorm:
+		colFront *= colDusty if intStyle == CloudStyle.DUSTY else colCloud
+	resMaterial.set_shader_parameter("vc3FrontColor", Vector3(colFront.r, colFront.g, colFront.b))
+	resMaterial.set_shader_parameter("fltFrontExtinction", _get_front_thickness(nodFront))
 	resMaterial.set_shader_parameter("fltFrontErosion", nodFront.fltErosion)
 	resMaterial.set_shader_parameter("fltFrontEdgeErosion", nodFront.fltEdgeErosion)
 	resMaterial.set_shader_parameter("fltFrontScaleLow", nodFront.fltDetailScaleLow)
@@ -873,6 +879,11 @@ func _set_front_look_uniforms(resMaterial: ShaderMaterial, nodFront: WebCloudFro
 	resMaterial.set_shader_parameter("vc3FrontRollHigh", nodFront.get_roll_offset(nodFront.fltDetailScaleHigh, vc3FrontStretch, 1.6))
 	resMaterial.set_shader_parameter("vc3FrontMotion", nodFront.global_position - _vc3LastFrontPos)
 	_vc3LastFrontPos = nodFront.global_position
+
+
+## How thick a dust wall or storm is, in the style being drawn.
+func _get_front_thickness(nodFront: WebCloudFront) -> float:
+	return nodFront.fltExtinction * (0.2 if intStyle == CloudStyle.DUSTY and nodFront is WebCloudStorm else 1.0)
 
 
 ## Sends the strongest WebCloudLight nodes near the camera to the march. A light
@@ -1127,7 +1138,7 @@ func get_visibility(vc3From: Vector3, vc3To: Vector3) -> float:
 		var fltDensity := _density_at(vc3P + vc3Dir * fltStep * 0.5, nodPusherArray, null)
 		fltOptical += fltDensity * fltThickness * fltStep
 		if nodFront != null:
-			fltOptical += _dust_density_at(vc3P + vc3Dir * fltStep * 0.5, nodPusherArray, nodFront) * nodFront.fltExtinction * fltStep
+			fltOptical += _dust_density_at(vc3P + vc3Dir * fltStep * 0.5, nodPusherArray, nodFront) * _get_front_thickness(nodFront) * fltStep
 		if fltOptical > 6.0:
 			return 0.0
 		fltT += fltStep

@@ -116,6 +116,14 @@ func get_morph_blend() -> float:
 	return fltMorph
 
 
+## Solid cloud whose surface moves. Keep in step with solid_morph() in
+## web_cloud_front.gdshaderinc.
+func _mix_density(fltNow: float, fltNext: float, vc3ScenePos: Vector3) -> float:
+	var fltSolid := maxf(fltNow, fltNext) * smoothstep(100.0, -200.0, get_front_distance(vc3ScenePos))
+	var fltShare := smoothstep(0.0, 0.08, fltMorph) * (1.0 - smoothstep(0.92, 1.0, fltMorph))
+	return lerpf(lerpf(fltNow, fltNext, fltMorph), fltSolid, fltShare)
+
+
 func morph_to(_resData: WebCloudFrontData, _fltSeconds: float = fltMorphSeconds) -> bool:
 	push_warning("[WebClouds] A WebCloudStorm changes shape with fltGrowth or grow_to()")
 	return false

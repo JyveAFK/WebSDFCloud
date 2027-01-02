@@ -236,7 +236,7 @@ func get_front_density(vc3ScenePos: Vector3) -> float:
 	var vc2Rise := get_rise()
 	var fltDensity := resFrontData.get_density(_lower(vc3Local, vc2Rise.x))
 	if resNextData != null:
-		fltDensity = lerpf(fltDensity, resNextData.get_density(_lower(vc3Local, vc2Rise.y)), get_morph_blend())
+		fltDensity = _mix_density(fltDensity, resNextData.get_density(_lower(vc3Local, vc2Rise.y)), vc3ScenePos)
 	return fltDensity * fltStrength * _get_share(vc3Local)
 
 
@@ -263,6 +263,11 @@ func get_bend() -> Vector4:
 ## Baked distances count for this much, where the shape is squashed or bent.
 func _get_safe_factor(_vc3Local: Vector3, fltRise: float) -> float:
 	return minf(fltRise, 1.0)
+
+
+## Density part way from one shape to the other.
+func _mix_density(fltNow: float, fltNext: float, _vc3ScenePos: Vector3) -> float:
+	return lerpf(fltNow, fltNext, get_morph_blend())
 
 
 ## How much of the baked density is there, 0..1.
