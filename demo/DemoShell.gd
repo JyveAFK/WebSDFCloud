@@ -237,6 +237,12 @@ func _unhandled_input(objEvent: InputEvent) -> void:
 		_change_to(intIndex)
 	elif objEvent.keycode == KEY_I and nodClouds != null:
 		nodClouds.intHoldFps = {0: 30, 30: 60}.get(nodClouds.intHoldFps, 0)
+	elif objEvent.keycode == KEY_M and owner.has_node("WebCloudLens"):
+		var nodLens := owner.get_node("WebCloudLens") as WebCloudLens
+		nodLens.fltAmount = 0.0 if nodLens.fltAmount > 0.0 else 1.0
+		if nodLens.fltAmount <= 0.0:
+			nodLens.clear()
+		print("[WebClouds] Drops on the camera %s" % ("on" if nodLens.fltAmount > 0.0 else "off"))
 	elif objEvent.keycode == KEY_H and nodBar != null:
 		nodBar.visible = not nodBar.visible
 		if nodTouch != null:

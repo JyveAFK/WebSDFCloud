@@ -41,6 +41,7 @@ const strSunArray: Array[String] = ["behind the rain", "behind you", "to the sid
 @onready var nodCamera: Camera3D = $FlyCamera
 @onready var nodSun: DirectionalLight3D = $Sun
 @onready var nodClouds: WebCloudRenderer = $WebCloudRenderer
+@onready var nodLens: WebCloudLens = $WebCloudLens
 @onready var nodHud: Label = $Hud/HudLabel
 @onready var nodPanel: PanelContainer = $Hud/Panel
 
@@ -389,6 +390,7 @@ func _build_panel() -> void:
 	(dicSliderArray["cloud_scale"][0] as HSlider).drag_ended.connect(_on_scale_dragged)
 	for varSlider: Array in varSliderArray:
 		_add_slider(nodColumn, varSlider[0], varSlider[1], 0.0, varSlider[2], intFont)
+	_add_slider(nodColumn, "lens_amount", "Drops on camera", 0.0, 2.0, intFont)
 	_add_slider(nodColumn, "storm_growth", "Placed storm: size", 0.0, 1.0, intFont)
 	_add_slider(nodColumn, "storm_rain", "Placed storm: rain", 0.0, 1.0, intFont)
 	_add_slider(nodColumn, "sun_height", "Sun height", -0.1, 1.5, intFont)
@@ -463,6 +465,8 @@ func _on_slider(fltValue: float, strKey: String) -> void:
 	match strKey:
 		"cloud_scale":
 			nodClouds.fltCloudScale = fltValue
+		"lens_amount":
+			nodLens.fltAmount = fltValue
 		"storm_growth":
 			if nodStorm != null:
 				nodStorm.grow_to(fltValue, 0.0)
@@ -488,6 +492,8 @@ func _fill_panel() -> void:
 		match strKey:
 			"cloud_scale":
 				fltValue = nodClouds.fltCloudScale
+			"lens_amount":
+				fltValue = nodLens.fltAmount
 			"storm_growth":
 				fltValue = nodStorm.fltGrowth if nodStorm != null else 0.0
 			"storm_rain":
@@ -675,7 +681,7 @@ func _process(fltDelta: float) -> void:
 	_fit_near_plane()
 	if nodPanel.visible:
 		_fill_panel()
-	nodHud.text = "Showing (T): %s\nWeather: %s   |   %s x%.1f, %s   |   rain here: %d%%   |   %.0f fps   |   sun %s   |   %s\n%s\n1-4 weather, 5 saved, 0 dry, C clouds, T storms, U sliders, J sun, G next view, Y style, L repeat, V quality, I hold fps, arrows sun, H hide" % [
+	nodHud.text = "Showing (T): %s\nWeather: %s   |   %s x%.1f, %s   |   rain here: %d%%   |   %.0f fps   |   sun %s   |   %s\n%s\n1-4 weather, 5 saved, 0 dry, C clouds, T storms, U sliders, J sun, G next view\nY style, L repeat, V quality, I hold fps, M camera drops, arrows sun, H hide" % [
 		_describe_storm(), strWeather, strTypeArray[nodClouds.resCloudData.intType], nodClouds.fltCloudScale, WebCloudRenderer.CloudStyle.keys()[nodClouds.intStyle].to_lower(), roundi(nodClouds.get_rain(nodCamera.global_position) * 100.0), 1000.0 / maxf(fltFrameMsec, 0.01),
 		strSunArray[intSunPlace] if intSunPlace >= 0 else "", WebCloudRenderer.Quality.keys()[nodClouds.intQuality].to_lower(), _sentence(nodClouds.describe_pace())]
 	if not TouchControls.is_touch_device():

@@ -22,6 +22,8 @@ Where things are. What it does, its settings, demo keys and known limits: [READM
 | File | What it does | Connects to |
 | --- | --- | --- |
 | `WebCloudRenderer.gd` | The node you add. In order: settings, start-up and baking, building viewports and quad, quality, fades and "settled" signals, per frame, floating origin, lighting, gameplay queries. | Data, baker, both shaders, your camera, sun and sky material |
+| `WebCloudLens.gd` | Water on the camera: adds, moves, merges and dries the drops, and draws them as one MultiMesh of quads. Optional node. | Asks the renderer for `get_rain()` and `get_cloud_water()` at the camera |
+| `shaders/web_cloud_lens.gdshader` | One drop: its outline, and the picture bent through it. | Used by `WebCloudLens` |
 | `WebCloudPace.gd` | Holds a frame rate: judges frame times each second and picks one of seven levels of detail. Knows nothing of the clouds themselves. | Updated by the renderer (`_update_pace()`), which applies the level in `get_drawn_scale()` and `get_drawn_quality()` |
 | `WebCloudData.gd` | The baked resource: generation settings, stored bytes, 3D textures, and distance and density lookups on the CPU. `get_scaled()` makes a resized view of it that shares the bytes. | Filled by the baker; read by the renderer and demo |
 | `WebCloudBaker.gd` | Makes the data in stages: scatter blobs, mid-level deck, distance field, detail noise. Pauses between frames when given a SceneTree. | Used by the renderer and `tools/bake_clouds.gd` |

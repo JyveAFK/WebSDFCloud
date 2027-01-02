@@ -1182,6 +1182,14 @@ func get_cloud_density(vc3WorldPos: Vector3) -> float:
 	return _density_at(vc3WorldPos, _get_pushers(vc3WorldPos), get_front(vc3WorldPos))
 
 
+## Like get_cloud_density(), but only cloud that is wet: no dust walls, and
+## nothing in the DUSTY style.
+func get_cloud_water(vc3WorldPos: Vector3) -> float:
+	if intStyle == CloudStyle.DUSTY:
+		return 0.0
+	return _density_at(vc3WorldPos, _get_pushers(vc3WorldPos), get_storm())
+
+
 ## Density of the repeating clouds as left by an edge, like sample_shape().
 func _cut_density(fltDensity: float, vc3ScenePos: Vector3, nodEdge: WebCloudEdge) -> float:
 	if nodEdge == null or fltDensity <= 0.0:

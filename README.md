@@ -339,6 +339,17 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 * Offline: `godot --headless --path . --script res://tools/bake_clouds.gd -- <seed>` (about 4 s). This always replaces the shipped bake.
 * At runtime on the web: the bake spreads over frames (12 ms per frame) so the page never freezes. It is faster and smaller to ship a pre-baked `.res`.
 
+## Water on the camera
+
+Add a `WebCloudLens` node and set its `nodClouds`. Rain puts drops on the camera and cloud leaves fine beads. They
+bend the picture behind them, run down the glass, leave trails, flow together, and stream outward when you fly
+fast. In dry air they shrink and go. Dust walls and the `DUSTY` style stay dry.
+
+* `fltAmount`, `fltDropSize`, `fltBend` and `intMaxDrops` set the look. `bolSheltered = true` for a camera under a
+  roof or in a cabin, and `clear()` wipes the glass.
+* It draws on canvas layer -1, above the 3D view and below your interface.
+* It costs nothing while dry. Wet, it copies the picture once and draws only the pixels under each drop.
+
 ## A steady frame rate, and web builds
 
 Set `intHoldFps` on the renderer (0 = off) to hold a frame rate. It caps the game there, and while frames run late
@@ -366,6 +377,7 @@ it draws the clouds with less detail: first less resolution, then lower quality.
 | K | SDF skipping on/off |
 | O | Cloud shadows on/off (the green test deck sits below the clouds) |
 | T | Temporal blending on/off |
+| M | Drops on the camera on/off (clouds and rain demos) |
 | I | Hold 30 fps / 60 fps / no frame rate (web builds start at 30) |
 | Y | Style: anime, fluffy, dusty (also in the dust storm demo) |
 | C | Cloud type: cumulus, stratocumulus, altocumulus, storm sky |
