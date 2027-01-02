@@ -5,6 +5,7 @@
 [ext_resource type="Script" path="res://web_clouds/WebCloudRenderer.gd" id="3_clouds"]
 [ext_resource type="Resource" path="res://web_clouds/baked/web_cloud_data.res" id="4_data"]
 [ext_resource type="Script" path="res://demo/DemoShell.gd" id="8_shell"]
+[ext_resource type="Script" path="res://web_clouds/WebCloudLens.gd" id="9_lens"]
 
 [sub_resource type="ProceduralSkyMaterial" id="Sky_mat"]
 sky_top_color = Color(0.36, 0.55, 0.95, 1)
@@ -71,6 +72,11 @@ offset_top = 84.0
 offset_right = -12.0
 offset_bottom = 84.0
 grow_horizontal = 0
+
+[node name="WebCloudLens" type="CanvasLayer" parent="." node_paths=PackedStringArray("nodClouds")]
+layer = -1
+script = ExtResource("9_lens")
+nodClouds = NodePath("../WebCloudRenderer")
 
 [node name="DemoShell" type="CanvasLayer" parent="." node_paths=PackedStringArray("nodClouds")]
 script = ExtResource("8_shell")
