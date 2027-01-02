@@ -2,10 +2,11 @@ extends Node3D
 ## Rain demo: storms over hills, with every weather setting on a live slider.
 ##
 ## Keys: 1/2/3/4 weather (drizzle, steady, downpour, thunderstorm), 5 your saved
-## weather, 0 dry, Y cloud style, U sliders, G next viewpoint, J sun to its next
+## weather, 0 dry, C cloud type (cumulus, storm sky, stratocumulus), Y cloud style, U sliders, G next viewpoint, J sun to its next
 ## place (behind the rain, behind you, to the side, overhead), L repeating sky on/off,
 ## arrows = sun, V quality, H hide everything.
-## Run with `-- --capture=<dir>` to save a set of screenshots and quit.
+## Run with `-- --capture=<dir>` to save a set of screenshots and quit; add
+## `--type=3` for the storm sky (the number in CloudType) and `--scale=2` for the size.
 
 const strSavePath := "user://rain_weather.json"
 const fltGroundSize := 64000.0
@@ -23,6 +24,15 @@ const varSliderArray: Array = [
 	["fltSlant", "Slant", 1.0],
 	["fltSkyGrey", "Grey sky", 1.0],
 ]
+## In the order of WebCloudData.CloudType, and the order C goes through them.
+const strTypeArray: Array[String] = ["cumulus", "stratocumulus", "altocumulus", "storm sky"]
+const strTypePathArray: Array[String] = [
+	"res://web_clouds/baked/web_cloud_data.res",
+	"res://web_clouds/baked/web_cloud_stratocumulus.res",
+	"res://web_clouds/baked/web_cloud_altocumulus.res",
+	"res://web_clouds/baked/web_cloud_cumulonimbus.res",
+]
+const intTypeOrderArray: Array[int] = [WebCloudData.CloudType.CUMULUS, WebCloudData.CloudType.CUMULONIMBUS, WebCloudData.CloudType.STRATOCUMULUS]
 const strSunArray: Array[String] = ["behind the rain", "behind you", "to the side", "overhead"]
 
 @onready var nodCamera: Camera3D = $FlyCamera
@@ -38,6 +48,8 @@ var resRain: WebCloudRain = WebCloudRain.make(WebCloudRain.Preset.DOWNPOUR)
 var strWeather: String = "downpour"
 var resNoise := FastNoiseLite.new()
 var nodGround: Node3D
+var nodShipArray: Array[Node3D] = []
+var bolChangingClouds: bool = false
 var dicSliderArray: Dictionary = {}
 var nodNote: Label
 var bolFilling: bool = false
@@ -49,15 +61,22 @@ var strCaptureDir: String = ""
 
 
 func _ready() -> void:
+	var intStartType := 0
 	for strArg in OS.get_cmdline_user_args():
 		if strArg.begins_with("--capture="):
 			strCaptureDir = strArg.trim_prefix("--capture=")
+		elif strArg.begins_with("--scale="):
+			nodClouds.fltCloudScale = clampf(float(strArg.trim_prefix("--scale=")), 0.5, 3.0)
+		elif strArg.begins_with("--type="):
+			intStartType = clampi(int(strArg.trim_prefix("--type=")), 0, 3)
 	nodClouds.resRain = resRain
 	_apply_sun()
 	_build_panel()
 	nodHud.text = "Rain: preparing the clouds..."
 	if not nodClouds.bolReady:
 		await nodClouds.ready_to_render
+	if intStartType > 0:
+		await nodClouds.change_clouds(load(strTypePathArray[intStartType]), 0.0)
 	_place_scene()
 	if strCaptureDir != "":
 		_run_capture()
@@ -68,40 +87,76 @@ func _ready() -> void:
 # ---------------------------------------------------------------------------
 
 func _place_scene() -> void:
-	var vc2Storm := _find_storm()
-	var vc3Storm := Vector3(vc2Storm.x, 0.0, vc2Storm.y)
-	print("[WebClouds] Biggest storm at %s" % vc2Storm)
-	_build_ground(vc3Storm)
-	for dicShip: Dictionary in [
-		{"at": Vector3(-6200, 520, 2300), "scale": 2.5, "color": Color(0.8, 0.35, 0.25)},
-		{"at": Vector3(-3600, 480, 1500), "scale": 2.5, "color": Color(0.85, 0.75, 0.3)},
-		{"at": Vector3(-2200, 450, 900), "scale": 2.5, "color": Color(0.5, 0.6, 0.75)},
-	]:
-		_add_ship(vc3Storm + dicShip["at"], dicShip["scale"], dicShip["color"])
-	# Where the rain of this storm stops, toward the first viewpoint.
-	var vc3Out := Vector3(-10500, 0, 4500).normalized()
-	var fltEdge := 0.0
-	while fltEdge < 8000.0 and nodClouds.get_rain(vc3Storm + vc3Out * fltEdge + Vector3.UP * 400.0) > 0.03:
-		fltEdge += 100.0
-	print("[WebClouds] Its rain ends %.0f m out" % fltEdge)
-	var vc3Edge := vc3Out * (fltEdge + 350.0) + Vector3.UP * 420.0
-	dicViewpointArray = [
-		{"name": "storm ahead", "from": Vector3(-10500, 650, 4500), "to": Vector3(0, 1400, 0)},
-		{"name": "under the edge", "from": vc3Edge, "to": vc3Edge + Vector3(2500, 500, 3500)},
-		{"name": "in the rain", "from": Vector3(-1500, 400, 600), "to": Vector3(3000, 700, 500)},
-		{"name": "whole region", "from": _find_clear(vc3Storm + Vector3(-13000, 2900, 8000)) - vc3Storm, "to": Vector3(0, 1300, 0)},
-		{"name": "above", "from": Vector3(-9000, 5600, 3500), "to": Vector3(0, 800, 0)},
-	]
-	for dicView in dicViewpointArray:
-		dicView["from"] += vc3Storm
-		dicView["to"] += vc3Storm
+	_build_ground()
+	for varShip: Array in [[2.5, Color(0.8, 0.35, 0.25)], [2.5, Color(0.85, 0.75, 0.3)], [2.5, Color(0.5, 0.6, 0.75)]]:
+		nodShipArray.append(_add_ship(varShip[0], varShip[1]))
+	_frame_storm()
 	_go_to_viewpoint(0)
 	_place_sun(0)
 
 
+## Finds the biggest storm of the clouds as they are now, and puts the ground, the
+## ships and the viewpoints round it.
+func _frame_storm() -> void:
+	var resData := nodClouds.get_cloud_data()
+	var vc2Storm := _find_storm()
+	var vc3Storm := Vector3(vc2Storm.x, 0.0, vc2Storm.y)
+	# How much further back to stand than for an ordinary cloud.
+	var fltBack := clampf((resData.fltCloudTop - resData.fltCumulusBase) / 5600.0, 0.6, 3.5)
+	print("[WebClouds] Biggest storm at %s, clouds up to %.1f km" % [vc2Storm, resData.fltCloudTop / 1000.0])
+	nodGround.global_position = vc3Storm - nodClouds.vc3WorldOffset
+	var vc3ShipArray: Array[Vector3] = [Vector3(-6200, 520, 2300), Vector3(-3600, 480, 1500), Vector3(-2200, 450, 900)]
+	for intShip in nodShipArray.size():
+		nodShipArray[intShip].global_position = vc3Storm + vc3ShipArray[intShip] * Vector3(fltBack, 1.0, fltBack) - nodClouds.vc3WorldOffset
+	# Where the rain of this storm stops, toward the first viewpoint.
+	var vc3Out := Vector3(-10500, 0, 4500).normalized()
+	var fltEdge := 0.0
+	while fltEdge < 8000.0 * fltBack and nodClouds.get_rain(vc3Storm + vc3Out * fltEdge + Vector3.UP * 400.0 - nodClouds.vc3WorldOffset) > 0.03:
+		fltEdge += 100.0
+	print("[WebClouds] Its rain ends %.0f m out" % fltEdge)
+	var vc3Edge := vc3Out * (fltEdge + 350.0) + Vector3.UP * 420.0
+	var vc3Wide := Vector3(fltBack, 1.0, fltBack)
+	var fltMiddle := 400.0 + 1800.0 * fltBack
+	dicViewpointArray = [
+		{"name": "storm ahead", "from": _find_view(vc3Storm, 11500.0 * fltBack, 650.0, fltMiddle), "to": Vector3(0, fltMiddle * 0.75, 0)},
+		{"name": "under the edge", "from": vc3Edge, "to": vc3Edge + Vector3(2500, 500, 3500)},
+		{"name": "in the rain", "from": Vector3(-1500, 400, 600), "to": Vector3(3000, 700, 500)},
+		{"name": "whole region", "from": _find_view(vc3Storm, 15000.0 * fltBack, 2900.0 * fltBack, fltMiddle), "to": Vector3(0, 300.0 + 1000.0 * fltBack, 0)},
+		{"name": "above", "from": _find_view(vc3Storm, 9700.0 * fltBack, 5600.0 * fltBack, fltMiddle), "to": Vector3(0, 800.0 * fltBack, 0)},
+	]
+	for dicView in dicViewpointArray:
+		dicView["from"] += vc3Storm
+		dicView["to"] += vc3Storm
+
+
+## Another type of cloud, or another size of the same. Keeps the viewpoint.
+func _change_clouds(intType: int) -> void:
+	if intType == nodClouds.resCloudData.intType or bolChangingClouds:
+		return
+	bolChangingClouds = true
+	nodNote.text = "Loading the %s..." % strTypeArray[intType]
+	print("[WebClouds] Loading the %s" % strTypeArray[intType])
+	await get_tree().process_frame
+	await nodClouds.change_clouds(load(strTypePathArray[intType]), 0.6)
+	nodNote.text = ""
+	bolChangingClouds = false
+	_frame_storm()
+	_go_to_viewpoint(intViewpointIndex)
+
+
+func _next_type() -> void:
+	var intAt := intTypeOrderArray.find(nodClouds.resCloudData.intType)
+	_change_clouds(intTypeOrderArray[(intAt + 1) % intTypeOrderArray.size()])
+
+
+func _on_scale_dragged(_bolChanged: bool) -> void:
+	_frame_storm()
+	_go_to_viewpoint(intViewpointIndex)
+
+
 ## Middle of the cloud group that rains first.
 func _find_storm() -> Vector2:
-	var resData := nodClouds.resCloudData
+	var resData := nodClouds.get_cloud_data()
 	var vc2Best := Vector2.ZERO
 	var fltBest := -1.0
 	for intZ in 64:
@@ -114,15 +169,32 @@ func _find_storm() -> Vector2:
 	return vc2Best
 
 
-## The nearest place at this height with a kilometre of clear air round it.
-func _find_clear(vc3Near: Vector3) -> Vector3:
-	for intRing in 24:
-		for intTurn in 12:
-			var vc2Side := Vector2.from_angle(intTurn * TAU / 12.0) * intRing * 400.0
-			var vc3At := vc3Near + Vector3(vc2Side.x, 0.0, vc2Side.y)
-			if nodClouds.get_cloud_distance(vc3At) > 1000.0:
-				return vc3At
-	return vc3Near
+## A dry place on a circle round the storm with a clear view of its middle,
+## measured from the storm.
+func _find_view(vc3Storm: Vector3, fltAway: float, fltHeight: float, fltMiddle: float) -> Vector3:
+	var vc3Best := Vector3.ZERO
+	var fltBest := -INF
+	for intTurn in 48:
+		var fltAngle := 2.75 + intTurn * TAU / 48.0
+		var vc3From := Vector3(cos(fltAngle) * fltAway, fltHeight, sin(fltAngle) * fltAway)
+		var vc3Here := vc3Storm - nodClouds.vc3WorldOffset
+		if nodClouds.get_cloud_distance(vc3Here + vc3From) < 400.0 or nodClouds.get_rain(vc3Here + vc3From) > 0.02:
+			continue
+		# How far one can see toward the storm: bottom, middle and top of it.
+		var fltSeen := 0.4 if intTurn == 0 else 0.0  # the usual side, unless another is much better
+		for fltAim: float in [fltMiddle * 0.4, fltMiddle, fltMiddle * 1.8]:
+			var vc3Way := Vector3(0.0, fltAim, 0.0) - vc3From
+			var fltGone := 0.0
+			while fltGone < fltAway:
+				var fltGap := nodClouds.get_cloud_distance(vc3Here + vc3From + vc3Way * (fltGone / fltAway))
+				if fltGap < 40.0:
+					break
+				fltGone += maxf(fltGap * 0.9, 100.0)
+			fltSeen += minf(fltGone / fltAway, 0.75)
+		if fltSeen > fltBest + 0.05:
+			fltBest = fltSeen
+			vc3Best = vc3From
+	return vc3Best
 
 
 func _height_at(fltX: float, fltZ: float) -> float:
@@ -130,7 +202,7 @@ func _height_at(fltX: float, fltZ: float) -> float:
 	return pow(fltHill, 2.2) * 900.0 - 90.0
 
 
-func _build_ground(vc3Centre: Vector3) -> void:
+func _build_ground() -> void:
 	resNoise.seed = 5
 	resNoise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	resNoise.frequency = 1.0 / 9000.0
@@ -176,7 +248,6 @@ func _build_ground(vc3Centre: Vector3) -> void:
 	var resPlane := PlaneMesh.new()
 	resPlane.size = Vector2.ONE * fltGroundSize
 	_add_mesh(nodGround, resPlane, resWater)
-	nodGround.global_position = vc3Centre
 
 
 func _add_mesh(nodParent: Node3D, resMesh: Mesh, resMaterial: Material) -> MeshInstance3D:
@@ -187,7 +258,7 @@ func _add_mesh(nodParent: Node3D, resMesh: Mesh, resMaterial: Material) -> MeshI
 	return nodMesh
 
 
-func _add_ship(vc3At: Vector3, fltScale: float, colHull: Color) -> void:
+func _add_ship(fltScale: float, colHull: Color) -> Node3D:
 	var nodShip := Node3D.new()
 	var resHull := StandardMaterial3D.new()
 	resHull.albedo_color = colHull
@@ -197,8 +268,8 @@ func _add_ship(vc3At: Vector3, fltScale: float, colHull: Color) -> void:
 		resBox.size = varPart[0] * fltScale
 		_add_mesh(nodShip, resBox, resHull).position = varPart[1] * fltScale
 	add_child(nodShip)
-	nodShip.global_position = vc3At
 	nodShip.rotation.y = 0.8
+	return nodShip
 
 
 # ---------------------------------------------------------------------------
@@ -222,6 +293,8 @@ func _build_panel() -> void:
 	for intPreset in WebCloudRain.Preset.size():
 		_add_button(nodPresets, ["Drizzle", "Steady", "Downpour", "Storm"][intPreset], intFont, use_preset.bind(intPreset))
 	_add_button(nodPresets, "Saved", intFont, load_weather)
+	_add_slider(nodColumn, "cloud_scale", "Cloud size", 0.5, 3.0, intFont)
+	(dicSliderArray["cloud_scale"][0] as HSlider).drag_ended.connect(_on_scale_dragged)
 	for varSlider: Array in varSliderArray:
 		_add_slider(nodColumn, varSlider[0], varSlider[1], 0.0, varSlider[2], intFont)
 	_add_slider(nodColumn, "sun_height", "Sun height", -0.1, 1.5, intFont)
@@ -294,6 +367,8 @@ func _on_slider(fltValue: float, strKey: String) -> void:
 	if objChange != null:
 		objChange.kill()
 	match strKey:
+		"cloud_scale":
+			nodClouds.fltCloudScale = fltValue
 		"sun_height":
 			fltSunElevation = fltValue
 			_apply_sun()
@@ -309,7 +384,16 @@ func _on_slider(fltValue: float, strKey: String) -> void:
 func _fill_panel() -> void:
 	bolFilling = true
 	for strKey: String in dicSliderArray:
-		var fltValue: float = resRain.get(strKey) if strKey.begins_with("flt") else (fltSunElevation if strKey == "sun_height" else fposmod(fltSunAzimuth, TAU))
+		var fltValue := 0.0
+		match strKey:
+			"cloud_scale":
+				fltValue = nodClouds.fltCloudScale
+			"sun_height":
+				fltValue = fltSunElevation
+			"sun_turn":
+				fltValue = fposmod(fltSunAzimuth, TAU)
+			_:
+				fltValue = resRain.get(strKey)
 		(dicSliderArray[strKey][0] as HSlider).value = fltValue
 		(dicSliderArray[strKey][1] as Label).text = "%.2f" % fltValue
 	bolFilling = false
@@ -344,6 +428,8 @@ func save_weather() -> void:
 		_note("Could not save")
 		return
 	var dicSave := _settings_of(resRain)
+	dicSave["cloud_type"] = nodClouds.resCloudData.intType
+	dicSave["cloud_scale"] = snappedf(nodClouds.fltCloudScale, 0.01)
 	dicSave["sun_height"] = snappedf(fltSunElevation, 0.001)
 	dicSave["sun_turn"] = snappedf(fltSunAzimuth, 0.001)
 	objFile.store_string(JSON.stringify(dicSave))
@@ -367,6 +453,14 @@ func load_weather() -> void:
 	fltSunAzimuth = float(varSave.get("sun_turn", fltSunAzimuth))
 	_apply_sun()
 	change_to(dicWanted, "saved")
+	var fltSize := clampf(float(varSave.get("cloud_scale", 1.0)), 0.5, 3.0)
+	var intType := int(varSave.get("cloud_type", nodClouds.resCloudData.intType))
+	var bolResize := not is_equal_approx(fltSize, nodClouds.fltCloudScale)
+	nodClouds.fltCloudScale = fltSize
+	if intTypeOrderArray.has(intType) and intType != nodClouds.resCloudData.intType:
+		_change_clouds(intType)
+	elif bolResize:
+		_on_scale_dragged(true)
 
 
 ## The settings as text, to paste into a message or a script.
@@ -375,6 +469,7 @@ func copy_weather() -> void:
 	var dicNow := _settings_of(resRain)
 	for strKey: String in dicNow:
 		strText += "%s = %s\n" % [strKey, dicNow[strKey]]
+	strText += "clouds = %s, size = %.2f\n" % [strTypeArray[nodClouds.resCloudData.intType], nodClouds.fltCloudScale]
 	strText += "sun height = %.2f, sun direction = %.2f\n" % [fltSunElevation, fltSunAzimuth]
 	DisplayServer.clipboard_set(strText)
 	print("[WebClouds] Weather settings:\n%s" % strText)
@@ -403,6 +498,8 @@ func _unhandled_input(objEvent: InputEvent) -> void:
 		KEY_0:
 			nodClouds.resRain = null
 			strWeather = "dry"
+		KEY_C:
+			_next_type()
 		KEY_Y:
 			nodClouds.intStyle = (nodClouds.intStyle + 1) % WebCloudRenderer.CloudStyle.size() as WebCloudRenderer.CloudStyle
 		KEY_U:
@@ -461,8 +558,8 @@ func _process(fltDelta: float) -> void:
 	nodCamera.global_position.y = maxf(nodCamera.global_position.y, maxf(_height_at(vc3Over.x, vc3Over.z), 0.0) + 12.0)
 	if nodPanel.visible:
 		_fill_panel()
-	nodHud.text = "Weather: %s   |   rain here: %d%%   |   %.0f fps   |   sun %s   |   %s\n1-4 weather, 5 saved, 0 dry, U sliders, J sun, G next view, Y style, L repeat, V quality, arrows sun, H hide" % [
-		strWeather, roundi(nodClouds.get_rain(nodCamera.global_position) * 100.0), 1000.0 / maxf(fltFrameMsec, 0.01),
+	nodHud.text = "Weather: %s   |   %s x%.1f   |   rain here: %d%%   |   %.0f fps   |   sun %s   |   %s\n1-4 weather, 5 saved, 0 dry, C clouds, U sliders, J sun, G next view, Y style, L repeat, V quality, arrows sun, H hide" % [
+		strWeather, strTypeArray[nodClouds.resCloudData.intType], nodClouds.fltCloudScale, roundi(nodClouds.get_rain(nodCamera.global_position) * 100.0), 1000.0 / maxf(fltFrameMsec, 0.01),
 		strSunArray[intSunPlace] if intSunPlace >= 0 else "", WebCloudRenderer.Quality.keys()[nodClouds.intQuality].to_lower()]
 
 

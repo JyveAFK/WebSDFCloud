@@ -61,6 +61,10 @@ func bake(resData: WebCloudData) -> void:
 			await _lay_sheet(resData, fltFieldArray)
 		WebCloudData.CloudType.ALTOCUMULUS:
 			await _lay_puff_rows(resData, fltFieldArray)
+		WebCloudData.CloudType.CUMULONIMBUS:
+			await _build_giants(resData, fltFieldArray)
+			await _scatter_and_splat(resData, fltFieldArray)
+			await _add_deck(resData, fltFieldArray)
 		_:
 			await _scatter_and_splat(resData, fltFieldArray)
 			await _add_deck(resData, fltFieldArray)
@@ -187,7 +191,9 @@ func _scatter_and_splat(resData: WebCloudData, fltFieldArray: PackedFloat32Array
 	var resNoise := FastNoiseLite.new()
 	resNoise.seed = resData.intSeed
 	resNoise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	resNoise.frequency = 0.02
+	# Larger tiles hold more clouds, not larger ones.
+	var fltTiles := resData.fltTileSize / 20000.0
+	resNoise.frequency = 0.02 * fltTiles
 	resNoise.fractal_octaves = 3
 	var imgCoverage := resNoise.get_seamless_image(128, 128)
 
@@ -195,8 +201,8 @@ func _scatter_and_splat(resData: WebCloudData, fltFieldArray: PackedFloat32Array
 	var vc4SphereArray: Array[Vector4] = []
 	var fltBaseArray: PackedFloat32Array = PackedFloat32Array()
 
-	var intClusterCount := roundi(lerpf(25.0, 150.0, resData.fltCoverage))
-	var intSmallCount := roundi(lerpf(60.0, 320.0, resData.fltCoverage))
+	var intClusterCount := roundi(lerpf(25.0, 150.0, resData.fltCoverage) * fltTiles * fltTiles)
+	var intSmallCount := roundi(lerpf(60.0, 320.0, resData.fltCoverage) * fltTiles * fltTiles)
 	var intTowerCount := 0
 	for intCluster in intClusterCount + intSmallCount:
 		var bolSmall := intCluster >= intClusterCount
@@ -260,6 +266,81 @@ func _pick_position(resData: WebCloudData, resRng: RandomNumberGenerator, imgCov
 		if resRng.randf() < smoothstep(0.3, 0.75, fltCov):
 			break
 	return vc2Best * resData.fltTileSize
+
+
+# --- Cumulonimbus: giants with a wide flat base, a stack of towers and an anvil.
+
+func _build_giants(resData: WebCloudData, fltFieldArray: PackedFloat32Array) -> void:
+	_set_progress("Building the giants", 0.0, true)
+	var resRng := RandomNumberGenerator.new()
+	resRng.seed = resData.intSeed + 7
+	var vc2PlaceArray: Array[Vector2] = []
+	# Every anvil streams the same way, as the high wind would have it.
+	var vc2High := Vector2.from_angle(resRng.randf() * TAU)
+	for intGiant in resData.intGiantCount:
+		# The place furthest from the others, round the edges of the tile too.
+		var vc2At := Vector2.ZERO
+		var fltFurthest := -1.0
+		for intTry in 40:
+			var vc2Try := Vector2(resRng.randf(), resRng.randf()) * resData.fltTileSize
+			var fltNearest := INF
+			for vc2Other in vc2PlaceArray:
+				var vc2Gap := (vc2Try - vc2Other).abs()
+				fltNearest = minf(fltNearest, vc2Gap.min(Vector2.ONE * resData.fltTileSize - vc2Gap).length())
+			if fltNearest > fltFurthest:
+				fltFurthest = fltNearest
+				vc2At = vc2Try
+			if vc2PlaceArray.is_empty():
+				break
+		vc2PlaceArray.append(vc2At)
+		await _build_giant(resData, fltFieldArray, resRng, vc2At, vc2High, resRng.randf_range(0.8, 1.15))
+		_set_progress("Building the giants", float(intGiant + 1) / resData.intGiantCount)
+	print("[WebClouds]   %d giant thunderclouds" % vc2PlaceArray.size())
+
+
+func _build_giant(resData: WebCloudData, fltFieldArray: PackedFloat32Array, resRng: RandomNumberGenerator, vc2At: Vector2, vc2High: Vector2, fltSize: float) -> void:
+	var fltBase := resData.fltCumulusBase
+	var fltWide := 4800.0 * fltSize
+	# The base: heaps side by side, all cut off at one height.
+	for intLump in 44:
+		var vc2Out := Vector2.from_angle(resRng.randf() * TAU) * sqrt(resRng.randf()) * fltWide
+		var fltR := resRng.randf_range(900.0, 1700.0) * fltSize * lerpf(1.15, 0.7, vc2Out.length() / fltWide)
+		_splat_sphere(resData, fltFieldArray, Vector4(vc2At.x + vc2Out.x, fltBase + fltR * resRng.randf_range(0.35, 0.6), vc2At.y + vc2Out.y, fltR), fltBase)
+	# The main tower climbs to the anvil, leaning with the high wind, lumpy all over.
+	# Lower towers stand on the side it leans away from, like steps.
+	var intTowers := resRng.randi_range(3, 4)
+	for intTower in intTowers:
+		var bolMain := intTower == 0
+		var vc2Foot := vc2At if bolMain else vc2At - vc2High.rotated(resRng.randf_range(-0.9, 0.9)) * fltWide * (0.3 + 0.2 * intTower)
+		var fltR := (3100.0 if bolMain else resRng.randf_range(1400.0, 2100.0)) * fltSize
+		var fltTop := resData.fltAnvilHeight if bolMain else lerpf(8200.0, 3800.0, float(intTower - 1) / (intTowers - 1)) * resRng.randf_range(0.85, 1.1)
+		var fltY := fltBase + fltR * 0.5
+		while fltY < fltTop:
+			var fltUp := (fltY - fltBase) / (resData.fltAnvilHeight - fltBase)
+			var vc2Middle := vc2Foot + vc2High * 1500.0 * fltUp * fltUp + Vector2(resRng.randf_range(-0.12, 0.12), resRng.randf_range(-0.12, 0.12)) * fltR
+			_splat_sphere(resData, fltFieldArray, Vector4(vc2Middle.x, fltY, vc2Middle.y, fltR), fltBase)
+			for intSide in resRng.randi_range(9, 13):
+				var vc2Side := vc2Middle + Vector2.from_angle(resRng.randf() * TAU) * fltR * resRng.randf_range(0.55, 1.0)
+				_splat_sphere(resData, fltFieldArray, Vector4(vc2Side.x, fltY + resRng.randf_range(-0.4, 0.4) * fltR, vc2Side.y, fltR * resRng.randf_range(0.25, 0.6)), fltBase)
+			fltY += fltR * resRng.randf_range(0.35, 0.5)
+			# Narrowest two thirds of the way up, then it opens out into the anvil.
+			fltR *= resRng.randf_range(0.9, 0.99) if fltUp < 0.6 or not bolMain else resRng.randf_range(1.03, 1.1)
+		await _maybe_yield()
+	# The anvil: where the tower can climb no further it spreads, mostly downwind,
+	# thinning toward its edge. A dome pokes through on top.
+	var vc2Crown := vc2At + vc2High * 1500.0
+	for intLump in 130:
+		var vc2Out := Vector2.from_angle(resRng.randf() * TAU) * pow(resRng.randf(), 0.6)
+		var fltAlong := vc2Out.dot(vc2High)
+		vc2Out *= (6800.0 if fltAlong > 0.0 else 3900.0) * fltSize
+		var fltEdge := clampf(vc2Out.length() / (6800.0 * fltSize), 0.0, 1.0)
+		var fltR := resRng.randf_range(1300.0, 2200.0) * fltSize * lerpf(1.0, 0.75, fltEdge)
+		var fltThick := lerpf(1700.0, 420.0, sqrt(fltEdge)) * resRng.randf_range(0.8, 1.2)
+		_splat_sphere(resData, fltFieldArray, Vector4(vc2Crown.x + vc2Out.x, resData.fltAnvilHeight + lerpf(-500.0, 450.0, sqrt(fltEdge)), vc2Crown.y + vc2Out.y, fltR), fltBase, fltThick)
+	for intLump in 7:
+		var vc2Out := Vector2.from_angle(resRng.randf() * TAU) * resRng.randf_range(0.0, 1100.0) * fltSize
+		_splat_sphere(resData, fltFieldArray, Vector4(vc2Crown.x + vc2Out.x, resData.fltAnvilHeight + 700.0, vc2Crown.y + vc2Out.y, resRng.randf_range(800.0, 1300.0) * fltSize), fltBase, resRng.randf_range(600.0, 950.0))
+	await _maybe_yield()
 
 
 # --- Stratocumulus: lumps packed side by side into one low sheet.

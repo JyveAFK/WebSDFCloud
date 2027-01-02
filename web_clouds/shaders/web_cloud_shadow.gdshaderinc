@@ -32,7 +32,7 @@ float layer_shadow_depth(vec3 vc3WorldPos) {
 		return 0.0;
 	}
 	float fltT0 = max((fltCloudBottom - vc3WorldPos.y) / vc3SunDir.y, 0.0);
-	float fltT1 = min((fltCloudTop - vc3WorldPos.y) / vc3SunDir.y, fltT0 + fltShadowMaxRay);
+	float fltT1 = min((fltCloudTop - vc3WorldPos.y) / vc3SunDir.y, fltT0 + max(fltShadowMaxRay, (fltCloudTop - fltCloudBottom) * 1.5));
 	if (fltT1 <= fltT0) {
 		return 0.0;
 	}

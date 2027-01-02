@@ -49,9 +49,10 @@ func update(nodClouds: WebCloudRenderer, vc3CamPos: Vector3, vc3SunDir: Vector3)
 			snappedf(vc3CamPos.x + nodClouds.vc3WorldOffset.x, fltPixel) - nodClouds.vc3WorldOffset.x,
 			snappedf(vc3CamPos.z + nodClouds.vc3WorldOffset.z, fltPixel) - nodClouds.vc3WorldOffset.z)
 		bolDraw = true
-	if nodClouds.resCloudData != _resLastData:
-		_resLastData = nodClouds.resCloudData
+	if nodClouds.get_cloud_data() != _resLastData:
+		_resLastData = nodClouds.get_cloud_data()
 		_resMaterial.set_shader_parameter("texShape", _resLastData.get_shape_texture())
+		_resMaterial.set_shader_parameter("fltMostWater", _resLastData.fltMostWater)
 		_resMaterial.set_shader_parameter("fltShadeScale", _resLastData.fltShadeScale)
 		_resMaterial.set_shader_parameter("texWeather", _resLastData.get_weather_texture())
 		bolDraw = true
@@ -62,7 +63,7 @@ func update(nodClouds: WebCloudRenderer, vc3CamPos: Vector3, vc3SunDir: Vector3)
 		"fltCover": nodClouds.resRain.fltCover,
 		"fltStrength": nodClouds.resRain.fltStrength,
 		"fltShadowDensity": nodClouds.fltShadowDensity,
-		"bolNoRepeat": nodClouds.bolNoRepeat,
+		"bolNoRepeat": nodClouds.is_never_repeating(),
 	}
 	if dicNow != _dicLast:
 		_dicLast = dicNow
