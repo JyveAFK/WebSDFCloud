@@ -43,7 +43,7 @@ vec2 patch_read(ivec2 vc2iPatch, vec2 vc2Rel, float fltV) {
 		vc2Rel.x = -vc2Rel.x;
 	}
 	vec2 vc2Uv = vc2Rel / fltTileSize + vc2Shift;
-	return texture(texShape, vec3(vc2Uv.x, fltV, vc2Uv.y)).rg;
+	return textureLod(texShape, vec3(vc2Uv.x, fltV, vc2Uv.y), 0.0).rg;
 }
 
 // How much of a patch's cloud is there, by metres inside its border.
@@ -96,6 +96,6 @@ vec2 sample_shape(vec3 vc3P) {
 	if (bolNoRepeat) {
 		return sample_patches(vc3P);
 	}
-	vec2 vc2Raw = texture(texShape, vec3((vc3P.x + vc2ShapeOffset.x) / fltTileSize, shape_height(vc3P.y), (vc3P.z + vc2ShapeOffset.y) / fltTileSize)).rg;
+	vec2 vc2Raw = textureLod(texShape, vec3((vc3P.x + vc2ShapeOffset.x) / fltTileSize, shape_height(vc3P.y), (vc3P.z + vc2ShapeOffset.y) / fltTileSize), 0.0).rg;
 	return vec2((vc2Raw.r * 2.0 - 1.0) * fltSdfRange, vc2Raw.g);
 }

@@ -55,6 +55,14 @@ enum CloudStyle { ANIME, FLUFFY, DUSTY }
 		_apply_quality()
 ## Cloud pass resolution relative to the screen.
 @export_range(0.2, 1.0, 0.05) var fltResolutionScale: float = 0.75
+## Work out a quarter of the cloud image each frame and keep the rest from the frames
+## before: about a third of the cost for nearly the same look. Needs bolTemporal. Not done
+## while a storm front, fog lights or pushers show, as those change too fast for it.
+@export var bolSpread: bool = false:
+	set(value):
+		if value != bolSpread:
+			bolSpread = value
+			reset_history()
 ## Blend with last frame (reprojected) for smooth, low-noise clouds.
 @export var bolTemporal: bool = true
 ## Store colour in half-float viewports (WebGL 2 needs EXT_color_buffer_half_float,
@@ -182,6 +190,10 @@ var intMaxSteps: int = 96
 
 var _nodViewportArray: Array[SubViewport] = []
 var _resMarchMaterialArray: Array[ShaderMaterial] = []
+## With bolSpread: the quarter image drawn for each of the two viewports above.
+var _nodSpreadArray: Array[SubViewport] = []
+var _resResolveMaterialArray: Array[ShaderMaterial] = []
+var _bolSpreading: bool = false
 var _nodComposite: MeshInstance3D
 var _resCompositeMaterial: ShaderMaterial
 var _intFrame: int = 0
@@ -328,6 +340,8 @@ func _build_nodes() -> void:
 	_resMarchMaterialArray[0].set_shader_parameter("texHistory", _nodViewportArray[1].get_texture())
 	_resMarchMaterialArray[1].set_shader_parameter("texHistory", _nodViewportArray[0].get_texture())
 
+	if bolSpread:
+		_build_spread()
 	_resCompositeMaterial = ShaderMaterial.new()
 	_resCompositeMaterial.shader = load("res://web_clouds/shaders/web_cloud_composite.gdshader")
 	_resCompositeMaterial.render_priority = Material.RENDER_PRIORITY_MAX
@@ -341,6 +355,48 @@ func _build_nodes() -> void:
 	_nodComposite.custom_aabb = AABB(Vector3(-1.0e6, -1.0e6, -1.0e6), Vector3(2.0e6, 2.0e6, 2.0e6))
 	_nodComposite.extra_cull_margin = 16384.0
 	add_child(_nodComposite)
+
+
+## The viewports for bolSpread. Each sits inside the one it is for, so it is drawn first.
+func _build_spread() -> void:
+	for intIndex: int in 2:
+		var nodSpread: SubViewport = SubViewport.new()
+		nodSpread.name = "SpreadViewport"
+		nodSpread.transparent_bg = true
+		nodSpread.use_hdr_2d = bolHdrStorage
+		nodSpread.disable_3d = true
+		nodSpread.render_target_clear_mode = SubViewport.CLEAR_MODE_NEVER
+		nodSpread.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		nodSpread.size = Vector2i(8, 8)
+		_nodViewportArray[intIndex].add_child(nodSpread)
+		_nodSpreadArray.append(nodSpread)
+		var resMaterial: ShaderMaterial = ShaderMaterial.new()
+		resMaterial.shader = load("res://web_clouds/shaders/web_cloud_resolve.gdshader")
+		resMaterial.set_shader_parameter("texMarch", nodSpread.get_texture())
+		resMaterial.set_shader_parameter("texHistory", _nodViewportArray[1 - intIndex].get_texture())
+		_resResolveMaterialArray.append(resMaterial)
+
+
+## Changes between drawing the whole image each frame and a quarter of it: the
+## march moves into the small viewport, and the resolve takes its place.
+func _set_spreading(bolOn: bool) -> void:
+	if bolOn == _bolSpreading:
+		return
+	_bolSpreading = bolOn
+	_bolHistoryValid = false
+	if _nodSpreadArray.is_empty():
+		_build_spread()
+	for intIndex: int in 2:
+		var nodMarch: Node = (_nodSpreadArray[intIndex] if not bolOn else _nodViewportArray[intIndex]).get_node("MarchRect")
+		nodMarch.reparent(_nodSpreadArray[intIndex] if bolOn else _nodViewportArray[intIndex], false)
+		if bolOn:
+			var nodResolve: ColorRect = ColorRect.new()
+			nodResolve.name = "ResolveRect"
+			nodResolve.set_anchors_preset(Control.PRESET_FULL_RECT)
+			nodResolve.material = _resResolveMaterialArray[intIndex]
+			_nodViewportArray[intIndex].add_child(nodResolve)
+		else:
+			_nodViewportArray[intIndex].get_node("ResolveRect").free()
 
 
 func _apply_quality() -> void:
@@ -459,6 +515,9 @@ func _process(fltDelta: float) -> void:
 		_apply_lighting(_resMarchMaterialArray[0])
 		return
 
+	var vc3Eye: Vector3 = nodActiveCamera.global_position
+	_set_spreading(bolSpread and bolTemporal and not bolDebugSteps and get_front(vc3Eye) == null and _dicLastLights.is_empty()
+		and get_tree().get_node_count_in_group(WebCloudLight.strGroup) == 0 and WebPusher.collect(self, vc3Eye, false).is_empty())
 	var dicView := _compute_view(nodActiveCamera)
 	var vc2iWanted: Vector2i = dicView["vc2iSize"]
 	if vc2iWanted != vc2iCloudSize:
@@ -467,6 +526,10 @@ func _process(fltDelta: float) -> void:
 			# Colour, with half-size depth beside it (see web_cloud_march).
 			nodViewport.size = Vector2i(vc2iCloudSize.x + ((vc2iCloudSize.x + 1) >> 1), vc2iCloudSize.y)
 		_bolHistoryValid = false
+	if _bolSpreading:
+		var vc2iQuarter: Vector2i = Vector2i((vc2iCloudSize.x + 1) >> 1, (vc2iCloudSize.y + 1) >> 1)
+		for nodSpread: SubViewport in _nodSpreadArray:
+			nodSpread.size = Vector2i(vc2iQuarter.x * 2, vc2iQuarter.y)
 
 	var intCurrent := _intFrame % 2
 	var nodViewport := _nodViewportArray[intCurrent]
@@ -515,6 +578,21 @@ func _process(fltDelta: float) -> void:
 	_nodPusherArray = WebPusher.collect(self, trnCam.origin, false)
 	WebPusher.set_uniforms(resMaterial, _nodPusherArray)
 
+	resMaterial.set_shader_parameter("bolSpread", _bolSpreading)
+	if _bolSpreading:
+		# Across, so that two frames already touch every row and column.
+		var vc2iPixel: Vector2i = [Vector2i(0, 0), Vector2i(1, 1), Vector2i(1, 0), Vector2i(0, 1)][_intFrame % 4]
+		resMaterial.set_shader_parameter("vc2iSpreadPixel", vc2iPixel)
+		var resResolve: ShaderMaterial = _resResolveMaterialArray[intCurrent]
+		resResolve.set_shader_parameter("vc2iSpreadPixel", vc2iPixel)
+		resResolve.set_shader_parameter("vc2iColorSize", vc2iCloudSize)
+		resResolve.set_shader_parameter("vc3CamPos", trnCam.origin)
+		resResolve.set_shader_parameter("matCamBasis", trnCam.basis.orthonormalized())
+		resResolve.set_shader_parameter("matInvProjection", matProjection.inverse())
+		resResolve.set_shader_parameter("matPrevViewProj", _matPrevViewProj)
+		resResolve.set_shader_parameter("bolHistoryValid", _bolHistoryValid)
+		resResolve.set_shader_parameter("fltMaxDistance", fltMaxDistance)
+		_nodSpreadArray[intCurrent].render_target_update_mode = SubViewport.UPDATE_ONCE
 	nodViewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 	_resCompositeMaterial.set_shader_parameter("texCloud", nodViewport.get_texture())

@@ -17,11 +17,11 @@ uniform float fltFrontStrength = 1.0;
 // and must be inside the box.
 vec3 sample_front(vec3 vc3Local) {
 	vec3 vc3Uvw = (vc3Local - vc3FrontBoxMin) / vc3FrontBoxSize;
-	vec2 vc2Raw = texture(texFrontA, vc3Uvw).rg;
+	vec2 vc2Raw = textureLod(texFrontA, vc3Uvw, 0.0).rg;
 	vec3 vc3Shape = vec3(vc2Raw, vc2Raw.r);
 	if (fltFrontMorph > 0.0) {
 		// Both shapes can hold dust mid-morph, so only the smaller distance is safe.
-		vec2 vc2Next = texture(texFrontB, vc3Uvw).rg;
+		vec2 vc2Next = textureLod(texFrontB, vc3Uvw, 0.0).rg;
 		vc3Shape = vec3(min(vc2Raw.r, vc2Next.r), mix(vc2Raw, vc2Next, fltFrontMorph).yx);
 	}
 	return vec3((vc3Shape.x * 2.0 - 1.0) * fltFrontSdfRange, vc3Shape.y * fltFrontStrength, (vc3Shape.z * 2.0 - 1.0) * fltFrontSdfRange);

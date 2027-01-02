@@ -100,6 +100,12 @@ uniform float fltHistoryBlend = 0.9;
 uniform float fltColorEncode = 1.0;       // 1 with HDR viewports; < 1 when storing 8-bit
 uniform float fltDepthEncodeMax = 80000.0;
 
+// Spread over four frames: this pass then draws a quarter of the cloud image's
+// pixels, vc2iSpreadPixel of each 2x2, with a depth part as big as the colour part.
+// web_cloud_resolve puts the whole image together, and does the blending.
+uniform bool bolSpread = false;
+uniform ivec2 vc2iSpreadPixel = ivec2(0);
+
 const float fltNoCloud = -1.0;
 
 float ign(vec2 vc2Pixel) {
@@ -115,10 +121,10 @@ float cloud_density(vec3 vc3P, float fltBase, float fltDist, bool bolWisps) {
 	if (fltBase <= 0.0) {
 		return 0.0;
 	}
-	float fltLow = texture(texDetailLow, (vc3P + vc3DetailOffsetLow) * fltDetailScaleLow).r;
+	float fltLow = textureLod(texDetailLow, (vc3P + vc3DetailOffsetLow) * fltDetailScaleLow, 0.0).r;
 	float fltD = remap01(fltBase, (1.0 - fltLow) * fltErosion, 1.0);
 	if (bolWisps && fltD > 0.0 && fltDist < fltDetailFadeStart * 2.0) {
-		float fltHigh = texture(texDetailHigh, (vc3P + vc3DetailOffsetHigh) * fltDetailScaleHigh).r;
+		float fltHigh = textureLod(texDetailHigh, (vc3P + vc3DetailOffsetHigh) * fltDetailScaleHigh, 0.0).r;
 		float fltWispAmount = fltEdgeErosion * (1.0 - smoothstep(fltDetailFadeStart, fltDetailFadeStart * 2.0, fltDist));
 		fltD = remap01(fltD, (1.0 - fltHigh) * fltWispAmount * (1.0 - fltD), 1.0);
 	}
@@ -135,10 +141,10 @@ float front_density(vec3 vc3Local, float fltBase, float fltDist, bool bolWisps) 
 	if (fltBase <= 0.0) {
 		return 0.0;
 	}
-	float fltLow = texture(texDetailLow, vc3Local * vc3FrontStretch * fltFrontScaleLow + vc3FrontRollLow).r;
+	float fltLow = textureLod(texDetailLow, vc3Local * vc3FrontStretch * fltFrontScaleLow + vc3FrontRollLow, 0.0).r;
 	float fltD = remap01(fltBase, (1.0 - fltLow) * fltFrontErosion, 1.0);
 	if (bolWisps && fltD > 0.0 && fltDist < fltDetailFadeStart * 2.0) {
-		float fltHigh = texture(texDetailHigh, vc3Local * vc3FrontStretch * fltFrontScaleHigh + vc3FrontRollHigh).r;
+		float fltHigh = textureLod(texDetailHigh, vc3Local * vc3FrontStretch * fltFrontScaleHigh + vc3FrontRollHigh, 0.0).r;
 		float fltWispAmount = fltFrontEdgeErosion * (1.0 - smoothstep(fltDetailFadeStart, fltDetailFadeStart * 2.0, fltDist));
 		fltD = remap01(fltD, (1.0 - fltHigh) * fltWispAmount * (1.0 - fltD), 1.0);
 	}
@@ -295,9 +301,14 @@ float decode_depth(float fltEnc) {
 
 void fragment() {
 	ivec2 vc2iDepthSize = (vc2iColorSize + 1) / 2;
-	vec2 vc2Texel = UV * vec2(float(vc2iColorSize.x + vc2iDepthSize.x), float(vc2iColorSize.y));
-	bool bolDepthHalf = vc2Texel.x >= float(vc2iColorSize.x);
-	vec2 vc2Uv = bolDepthHalf ? (vc2Texel - vec2(float(vc2iColorSize.x), 0.0)) / vec2(vc2iDepthSize) : vc2Texel / vec2(vc2iColorSize);
+	int intColorWidth = bolSpread ? vc2iDepthSize.x : vc2iColorSize.x;
+	vec2 vc2Texel = UV * vec2(float(intColorWidth + vc2iDepthSize.x), float(bolSpread ? vc2iDepthSize.y : vc2iColorSize.y));
+	bool bolDepthHalf = vc2Texel.x >= float(intColorWidth);
+	if (bolSpread && !bolDepthHalf) {
+		// The pixel of the whole image that this one stands for.
+		vc2Texel = floor(vc2Texel) * 2.0 + vec2(vc2iSpreadPixel) + 0.5;
+	}
+	vec2 vc2Uv = bolDepthHalf ? (vc2Texel - vec2(float(intColorWidth), 0.0)) / vec2(vc2iDepthSize) : vc2Texel / vec2(vc2iColorSize);
 	bool bolUnused = bolDepthHalf && vc2Uv.y > 1.0;
 	vec2 vc2Pixel = floor(FRAGCOORD.xy);
 
@@ -564,7 +575,7 @@ void fragment() {
 				vec2 vc2HistSize = vec2(textureSize(texHistory, 0));
 				float fltColorWidth = float(vc2iColorSize.x);
 				vec2 vc2ColorUv = vec2(clamp(vc2PrevUv.x * fltColorWidth, 0.5, fltColorWidth - 0.5) / vc2HistSize.x, vc2PrevUv.y);
-				vec4 vc4History = texture(texHistory, vc2ColorUv) / vec4(fltColorEncode, fltColorEncode, fltColorEncode, 1.0);
+				vec4 vc4History = textureLod(texHistory, vc2ColorUv, 0.0) / vec4(fltColorEncode, fltColorEncode, fltColorEncode, 1.0);
 				// Disocclusion check against last frame's stored depth.
 				ivec2 vc2iDepthPixel = min(ivec2(vc2PrevUv * vec2(vc2iDepthSize)), vc2iDepthSize - 1) + ivec2(vc2iColorSize.x, 0);
 				float fltPrevEntry = decode_depth(unpack16(texelFetch(texHistory, vc2iDepthPixel, 0).rg));
