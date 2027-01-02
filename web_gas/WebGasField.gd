@@ -276,7 +276,7 @@ func _scan_box(vc3iLow: Vector3i, intSize: int) -> void:
 	if intSize == 1:
 		_intSolidArray[(vc3iLow.z * vc3iCells.y + vc3iLow.y) * vc3iCells.x + vc3iLow.x] = 1
 		return
-	var intHalf := intSize / 2
+	var intHalf := intSize >> 1
 	for intCorner in 8:
 		_scan_box(vc3iLow + Vector3i(intCorner & 1, (intCorner >> 1) & 1, intCorner >> 2) * intHalf, intHalf)
 
@@ -490,7 +490,7 @@ const intChunk := 256
 
 
 func _wipe_channel(objRelease: Release) -> bool:
-	var intTexture := objRelease.intChannel / 4
+	var intTexture := objRelease.intChannel >> 2
 	var intOffset := (objRelease.intChannel % 4) * 2
 	var intByteArray := _intBytesArray[intTexture]
 	_intBytesArray[intTexture] = PackedByteArray()  # no copy while it is edited
@@ -512,7 +512,7 @@ func _spread(objRelease: Release, intDeadlineUsec: int) -> bool:
 	var fltBucketSize := fltCellSize / 3.0
 	var fltReachArray := objRelease.fltReachArray
 	objRelease.fltReachArray = PackedFloat32Array()  # no copy while it is edited
-	var intTexture := objRelease.intChannel / 4
+	var intTexture := objRelease.intChannel >> 2
 	var intOffset := (objRelease.intChannel % 4) * 2
 	var intByteArray := _intBytesArray[intTexture]
 	_intBytesArray[intTexture] = PackedByteArray()
@@ -549,6 +549,7 @@ func _spread(objRelease: Release, intDeadlineUsec: int) -> bool:
 								objRelease.intBucketArray.append(PackedInt32Array())
 							objRelease.intBucketArray[intBucket].append(intNext)
 				else:
+					@warning_ignore("integer_division")
 					var vc3iHere := Vector3i(intIndex % intCx, (intIndex / intCx) % intCy, intIndex / intCxy)
 					for intStep in 26:
 						var vc3iStep := _vc3iStepArray[intStep]
@@ -625,6 +626,7 @@ func _find_walls(objRelease: Release) -> bool:
 	var intEnd := mini(objRelease.intPlace + intChunk, objRelease.intReachedArray.size())
 	for intPlace in range(objRelease.intPlace, intEnd):
 		var intIndex := objRelease.intReachedArray[intPlace]
+		@warning_ignore("integer_division")
 		var vc3iCell := Vector3i(intIndex % intCx, (intIndex / intCx) % intCy, intIndex / intCxy)
 		objRelease.vc3iLow = objRelease.vc3iLow.min(vc3iCell)
 		objRelease.vc3iHigh = objRelease.vc3iHigh.max(vc3iCell)
@@ -641,7 +643,7 @@ func _find_walls(objRelease: Release) -> bool:
 ## Solid cells take a value from the open cells beside them, so gas touches
 ## walls instead of stopping short.
 func _fill_walls(objRelease: Release) -> bool:
-	var intTexture := objRelease.intChannel / 4
+	var intTexture := objRelease.intChannel >> 2
 	var intOffset := (objRelease.intChannel % 4) * 2
 	var intByteArray := _intBytesArray[intTexture]
 	_intBytesArray[intTexture] = PackedByteArray()
@@ -669,7 +671,7 @@ func _fill_walls(objRelease: Release) -> bool:
 
 ## One cell further in, so gas fits snugly round things a few cells wide.
 func _fill_walls_deeper(objRelease: Release) -> bool:
-	var intTexture := objRelease.intChannel / 4
+	var intTexture := objRelease.intChannel >> 2
 	var intOffset := (objRelease.intChannel % 4) * 2
 	var intByteArray := _intBytesArray[intTexture]
 	_intBytesArray[intTexture] = PackedByteArray()
@@ -696,7 +698,7 @@ func _fill_walls_deeper(objRelease: Release) -> bool:
 func _cut_slices(objRelease: Release) -> bool:
 	var intSlice := vc3iCells.x * vc3iCells.y * 8
 	var intZ := objRelease.intPlace
-	objRelease.resSliceArray.append(Image.create_from_data(vc3iCells.x, vc3iCells.y, false, Image.FORMAT_RGBAH, _intBytesArray[objRelease.intChannel / 4].slice(intZ * intSlice, (intZ + 1) * intSlice)))
+	objRelease.resSliceArray.append(Image.create_from_data(vc3iCells.x, vc3iCells.y, false, Image.FORMAT_RGBAH, _intBytesArray[objRelease.intChannel >> 2].slice(intZ * intSlice, (intZ + 1) * intSlice)))
 	objRelease.intPlace += 1
 	if objRelease.intPlace < vc3iCells.z:
 		return false
@@ -729,7 +731,7 @@ func _run_jobs() -> void:
 	if objDone.bolCancel:
 		return
 	var intStart := Time.get_ticks_usec()
-	_resTextureArray[objDone.intChannel / 4].update(objDone.resSliceArray)
+	_resTextureArray[objDone.intChannel >> 2].update(objDone.resSliceArray)
 	print("[WebGas] Release %d: %d cells worked out in %.0f ms %s, uploaded in %.1f ms" % [objDone.intId, objDone.intReachedArray.size(), objDone.intWorkUsec / 1000.0, "in the background" if _can_use_thread() else "spread over frames", (Time.get_ticks_usec() - intStart) / 1000.0])
 	objDone.resSliceArray.clear()
 	objDone.intReachedArray = PackedInt32Array()
@@ -820,8 +822,8 @@ func _update_shader() -> void:
 func _collect_pushers(objBox: AABB) -> Array[WebPusher]:
 	return WebPusher.collect(self, objBox.get_center(), true, 0.0).filter(func(nodPusher: WebPusher) -> bool:
 		var vc4Tail := nodPusher.get_tail()
-		var fltFar := nodPusher.fltRadius * nodPusher.fltStrength * WebPusher.fltReach
-		return objBox.grow(fltFar).intersects_segment(nodPusher.global_position, Vector3(vc4Tail.x, vc4Tail.y, vc4Tail.z)) != null or objBox.grow(fltFar).has_point(nodPusher.global_position))
+		var fltPushed := nodPusher.fltRadius * nodPusher.fltStrength * WebPusher.fltReach
+		return objBox.grow(fltPushed).intersects_segment(nodPusher.global_position, Vector3(vc4Tail.x, vc4Tail.y, vc4Tail.z)) != null or objBox.grow(fltPushed).has_point(nodPusher.global_position))
 
 
 ## Colours, light direction and brightness; shared with canister trails.

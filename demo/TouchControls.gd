@@ -78,6 +78,7 @@ func fit(vc2Screen: Vector2) -> void:
 	var vc2Size := Vector2(92.0, 42.0) * fltPoint
 	var vc2Corner := Vector2(vc2Screen.x - fltMargin - intColumns * vc2Size.x - (intColumns - 1) * fltGap, fltBottom - intRows * vc2Size.y - (intRows - 1) * fltGap)
 	for intIndex in nodButtonArray.size():
+		@warning_ignore("integer_division")
 		var vc2Place := Vector2(intIndex % intColumns, intIndex / intColumns)
 		_place(nodButtonArray[intIndex], vc2Corner + vc2Place * (vc2Size + Vector2.ONE * fltGap), vc2Size, 15.0 * fltPoint)
 	# The stick in the bottom left corner, up and down above it.

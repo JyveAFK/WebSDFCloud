@@ -30,6 +30,7 @@ Where things are. What it does, its settings, demo keys and known limits: [READM
 | `WebCloudRainMap.gd` | SubViewport with the top-down map around the camera; decides when to draw it again. | Made by the renderer, first, so it is drawn before the clouds |
 | `WebCloudStorm.gd` | One thundercloud to place, move and grow (extends `WebCloudFront`, uses its slot). | Found by the renderer; its rain goes into the weather map |
 | `WebCloudStormWall.gd` | A long line of storms: one baked piece drawn end to end, bent and tapered (extends `WebCloudStorm`). | Bends in `get_warp()`; three pieces ship in `baked/web_cloud_wall_*.res` |
+| `WebCloudEdge.gd` | A line with clear air in front and the repeating clouds behind, with rain of its own; can follow a storm wall. | Found by the renderer (`get_edge()`); cuts in `sample_shape()` and the rain map |
 | `WebCloudStormData.gd` | One growth stage of it (extends `WebCloudFrontData`). | Baked by `bake_storm()`, three ship in `baked/web_cloud_storm_*.res` |
 | `WebCloudFront.gd` | Dust wall node: movement, rolling, morphing between shapes, camera-inside effects, its own queries. | Its front data; found by the renderer |
 | `WebCloudFrontData.gd` | Baked shape of one dust wall: a single box that does not repeat. Extends `WebCloudData`. | Filled by `bake_front()` in the baker |
@@ -46,7 +47,7 @@ Where things are. What it does, its settings, demo keys and known limits: [READM
 | `baked/web_cloud_data.res` | The shipped cumulus bake. Generated: remake it, don't edit it. | |
 
 Keep in step: that image layout (`vc2iColorSize` in the renderer, march and composite); the light array size (`intShaderLights` in the renderer, `intMaxLights` in the march); the
-storm maths (`storm_of_rank()` and `get_extinction()` in `WebCloudRain.gd`, `get_core()` in `WebCloudWeather.gd`, `WebCloudStorm.gd` and `WebCloudStormWall.gd`, the wall's bends (`get_warp()` and `front_warp()`), and the
+storm maths (`storm_of_rank()` and `get_extinction()` in `WebCloudRain.gd`, `get_core()` in `WebCloudWeather.gd`, `WebCloudStorm.gd` and `WebCloudStormWall.gd`, the wall's bends (`get_warp()` and `front_warp()`), the edge (`get_behind()` and `edge_behind()`, `_cut_density()` and `sample_shape()`), and the
 rain shaders); the
 depth packing (`encode_depth()` in the march, `decode_depth()` in the composite, and
 `fltDepthEncodeMax` in both), and the `R` = distance, `G` = density layout shared by the data, the

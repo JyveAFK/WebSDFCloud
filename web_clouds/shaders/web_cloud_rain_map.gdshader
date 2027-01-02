@@ -20,6 +20,7 @@ uniform float fltShadeScale = 1.0;  // size of the clouds against cumulus
 
 uniform float fltMostWater = 6000.0;
 
+uniform vec2 vc2EdgeRain = vec2(0.0, 9000.0);  // an edge's own rain: strength, width
 uniform bool bolTileClouds = true;      // the repeating clouds are drawn
 uniform float fltMapPlane = 600.0;      // height the map is drawn for, below all clouds
 uniform float fltTileRainTop = 1800.0;  // what 1 means for the tile's cloud bases
@@ -80,12 +81,21 @@ vec4 sample_weather(vec2 vc2Flat) {
 void fragment() {
 	vec2 vc2Flat = vc2MapCentre + (UV - 0.5) * fltMapSize;
 	vec4 vc4Weather = sample_weather(vc2Flat);
+	float fltBand = 0.0;
+	if (bolEdge) {
+		// Keep in step with WebCloudEdge.get_band_rain() and get_rain().
+		float fltBehind = edge_behind(vc2Flat);
+		float fltKept = smoothstep(0.0, vc3EdgeShape.x, fltBehind);
+		vc4Weather.r *= fltKept;
+		vc4Weather.b *= sqrt(fltKept);
+		fltBand = vc2EdgeRain.x * mix(1.0, 0.5, smoothstep(0.0, vc2EdgeRain.y, fltBehind)) * (1.0 - smoothstep(vc2EdgeRain.y, vc2EdgeRain.y * 3.0, fltBehind));
+	}
 	float fltWater = vc4Weather.r * vc4Weather.r * fltMostWater;
 	float fltWide = vc4Weather.b * vc4Weather.b * fltMostWater;
 	// Strongest under the thick of the cloud, nothing under its thin edges.
 	// Keep in step with WebCloudWeather.get_core().
 	float fltCore = smoothstep(60.0, 1300.0, mix(fltWater, fltWide, 0.6) / fltShadeScale) * smoothstep(20.0, 300.0, fltWater / fltShadeScale);
-	float fltStorm = storm_of_rank(vc4Weather.g) * fltCore;
+	float fltStorm = max(storm_of_rank(vc4Weather.g), fltBand) * fltCore;
 	float fltBase = mix(fltCloudBottom, fltTileRainTop, vc4Weather.a);
 	float fltShade = fltWide / fltShadeScale;
 	if (!bolTileClouds) {

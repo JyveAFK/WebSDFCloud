@@ -17,6 +17,24 @@ uniform float fltShapeSizeY = 48.0;
 uniform float fltSdfRange = 2500.0;
 uniform float fltSdfMargin = 400.0;
 
+// An edge across the sky (WebCloudEdge): clear in front, clouds behind
+uniform bool bolEdge = false;
+uniform vec4 vc4EdgeLine = vec4(0.0, 0.0, 0.0, 1.0);       // a place on it, and the way back from it
+uniform vec4 vc4EdgeBend = vec4(0.0, 0.0, 40000.0, 24000.0);  // bow, wander, half length, wander length
+uniform vec3 vc3EdgeShape = vec3(1400.0, 260.0, 0.0);      // softness, raggedness, set back
+
+// Metres behind the line, minus = in front. Keep in step with
+// WebCloudEdge.get_behind().
+float edge_behind(vec2 vc2Flat) {
+	vec2 vc2Rel = vc2Flat - vc4EdgeLine.xy;
+	float fltX = dot(vc2Rel, vec2(vc4EdgeLine.w, -vc4EdgeLine.z));
+	float fltTurn = fltX / vc4EdgeBend.w * 6.2831853;
+	float fltAlong = clamp(fltX / vc4EdgeBend.z, -1.0, 1.0);
+	float fltLine = vc4EdgeBend.x * fltAlong * fltAlong + vc4EdgeBend.y * (sin(fltTurn * 0.37 + 1.3) + 0.5 * sin(fltTurn * 0.83 + 0.4));
+	fltLine += vc3EdgeShape.y * (0.5 * sin(fltTurn * 11.0 + 0.7) + 0.3 * sin(fltTurn * 27.0 + 2.1) + 0.2 * sin(fltTurn * 59.0));
+	return dot(vc2Rel, vc4EdgeLine.zw) - fltLine - vc3EdgeShape.z;
+}
+
 uniform bool bolNoRepeat = false;
 uniform float fltPatchSize = 12000.0;
 uniform float fltPatchBlend = 700.0;         // half the width patches overlap by
@@ -119,9 +137,25 @@ vec2 sample_patches(vec3 vc3P) {
 
 // x = signed distance (metres), y = base density.
 vec2 sample_shape(vec3 vc3P) {
-	if (bolNoRepeat) {
-		return sample_patches(vc3P);
+	float fltBehind = 0.0;
+	if (bolEdge) {
+		fltBehind = edge_behind(vc3P.xz);
+		if (fltBehind <= 0.0) {
+			// Clear air, at least as far as the line is (it bends, so count less).
+			return vec2(max(-fltBehind * 0.7, 30.0), 0.0);
+		}
 	}
-	vec2 vc2Raw = texture(texShape, vec3((vc3P.x + vc2ShapeOffset.x) / fltTileSize, shape_height(vc3P.y), (vc3P.z + vc2ShapeOffset.y) / fltTileSize)).rg;
-	return vec2((vc2Raw.r * 2.0 - 1.0) * fltSdfRange, vc2Raw.g);
+	vec2 vc2Shape;
+	if (bolNoRepeat) {
+		vc2Shape = sample_patches(vc3P);
+	} else {
+		vec2 vc2Raw = texture(texShape, vec3((vc3P.x + vc2ShapeOffset.x) / fltTileSize, shape_height(vc3P.y), (vc3P.z + vc2ShapeOffset.y) / fltTileSize)).rg;
+		vc2Shape = vec2((vc2Raw.r * 2.0 - 1.0) * fltSdfRange, vc2Raw.g);
+	}
+	if (bolEdge) {
+		// Near the line only the thick of each cloud is left: it shrinks.
+		float fltKept = smoothstep(0.0, vc3EdgeShape.x, fltBehind);
+		vc2Shape.y = max(vc2Shape.y - 1.0 + fltKept, 0.0) / max(fltKept, 0.4);
+	}
+	return vc2Shape;
 }

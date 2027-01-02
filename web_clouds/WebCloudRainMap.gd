@@ -22,6 +22,7 @@ var _resMaterial: ShaderMaterial
 var _bolPlaced: bool = false
 var _dicLast: Dictionary = {}
 var _varLastStorm: Variant = null
+var _varLastEdge: Variant = null
 var _resLastData: WebCloudData
 var _vc3LastSun: Vector3 = Vector3.ZERO
 
@@ -78,6 +79,15 @@ func update(nodClouds: WebCloudRenderer, vc3CamPos: Vector3, vc3SunDir: Vector3)
 	if nodStorm != null:
 		dicNow["fltStormRain"] = snappedf(nodStorm.get_rain_strength(), 0.01)
 		dicNow["fltStormBase"] = nodStorm.get_base_height()
+	var nodEdge := nodClouds.get_edge()
+	if nodEdge != null:
+		dicNow["vc2EdgeRain"] = Vector2(nodEdge.fltRain, nodEdge.fltRainWidth)
+	var varEdgeNow: Variant = null
+	if nodEdge != null:
+		varEdgeNow = nodEdge.get_state(nodClouds.vc3WorldOffset, fltStormStep)
+	if varEdgeNow != _varLastEdge:
+		_varLastEdge = varEdgeNow
+		bolDraw = true
 	# A storm on the move is drawn again every so many metres, or as it grows.
 	var varStormNow: Variant = null
 	if nodStorm != null:
