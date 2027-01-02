@@ -4,7 +4,8 @@ extends Node3D
 ## Keys: 1/2/3/4 weather (drizzle, steady, downpour, thunderstorm), 5 your saved
 ## weather, 0 dry, C cloud type (cumulus, storm sky, stratocumulus), Y cloud style, U sliders, G next viewpoint, J sun to its next
 ## place (behind the rain, behind you, to the side, overhead), L repeating sky on/off,
-## T a storm growing ahead of you, then it alone, then a storm wall, the wall alone, none,
+## T a storm growing ahead of you, then it alone, then a storm wall, the wall alone,
+## a whole cold front, the edge of a cloud sheet from the air, none,
 ## arrows = sun, V quality, H hide everything.
 ## Run with `-- --capture=<dir>` to save a set of screenshots and quit; add
 ## `--type=3` for the storm sky (the number in CloudType) and `--scale=2` for the size.
@@ -34,7 +35,7 @@ const strTypePathArray: Array[String] = [
 	"res://web_clouds/baked/web_cloud_cumulonimbus.res",
 ]
 const intTypeOrderArray: Array[int] = [WebCloudData.CloudType.CUMULUS, WebCloudData.CloudType.CUMULONIMBUS, WebCloudData.CloudType.STRATOCUMULUS]
-const strStormArray: Array[String] = ["none", "storm with these clouds", "storm alone", "storm wall with these clouds", "storm wall alone"]
+const strStormArray: Array[String] = ["the clouds only", "storm with these clouds", "storm alone", "storm wall with these clouds", "storm wall alone", "cold front", "edge of a cloud sheet"]
 const strSunArray: Array[String] = ["behind the rain", "behind you", "to the side", "overhead"]
 
 @onready var nodCamera: Camera3D = $FlyCamera
@@ -54,6 +55,8 @@ var nodShipArray: Array[Node3D] = []
 var bolChangingClouds: bool = false
 var nodStorm: WebCloudStorm
 var intStormMode: int = 0
+var nodEdge: WebCloudEdge
+var intTypeBefore: int = -1
 var dicSliderArray: Dictionary = {}
 var nodNote: Label
 var bolFilling: bool = false
@@ -119,7 +122,6 @@ func _frame_storm() -> void:
 		fltEdge += 100.0
 	print("[WebClouds] Its rain ends %.0f m out" % fltEdge)
 	var vc3Edge := vc3Out * (fltEdge + 350.0) + Vector3.UP * 420.0
-	var vc3Wide := Vector3(fltBack, 1.0, fltBack)
 	var fltMiddle := 400.0 + 1800.0 * fltBack
 	dicViewpointArray = [
 		{"name": "storm ahead", "from": _find_view(vc3Storm, 11500.0 * fltBack, 650.0, fltMiddle), "to": Vector3(0, fltMiddle * 0.75, 0)},
@@ -152,11 +154,31 @@ func _change_clouds(intType: int) -> void:
 ## crosses your view, or a wall that comes at you. Each press goes on to the next
 ## in strStormArray.
 func _next_storm() -> void:
+	if bolChangingClouds:
+		return
 	intStormMode = (intStormMode + 1) % strStormArray.size()
 	nodClouds.bolCloudLayer = not intStormMode in [2, 4]
-	nodClouds.reset_history()
 	print("[WebClouds] Placed storm: %s" % strStormArray[intStormMode])
-	var bolWall := intStormMode >= 3
+	# The last two are about the low cloud sheet. Afterwards your clouds come back.
+	var intWanted := nodClouds.resCloudData.intType
+	if intStormMode == 5:
+		intTypeBefore = intWanted
+		intWanted = WebCloudData.CloudType.STRATOCUMULUS
+	elif intStormMode == 0 and intTypeBefore >= 0:
+		intWanted = intTypeBefore as WebCloudData.CloudType
+		intTypeBefore = -1
+	if intWanted != nodClouds.resCloudData.intType:
+		bolChangingClouds = true
+		await nodClouds.change_clouds(load(strTypePathArray[intWanted]), 0.4)
+		bolChangingClouds = false
+	nodClouds.reset_history()
+	if nodEdge != null:
+		nodEdge.queue_free()
+		nodEdge = null
+	if intStormMode == 6:
+		_show_sheet_edge()
+		return
+	var bolWall := intStormMode in [3, 4, 5]
 	if nodStorm != null and (intStormMode == 0 or (nodStorm is WebCloudStormWall) != bolWall):
 		nodStorm.queue_free()
 		nodStorm = null
@@ -176,6 +198,42 @@ func _next_storm() -> void:
 	# It fades in by thickening, so it does not pop into view.
 	nodStorm.fltStrength = 0.02
 	create_tween().tween_property(nodStorm, "fltStrength", 1.0, 4.0)
+	if intStormMode == 5:
+		nodEdge = WebCloudEdge.new()
+		nodEdge.name = "FrontEdge"
+		nodEdge.nodFollowWall = nodStorm as WebCloudStormWall
+		nodEdge.fltRain = 0.7
+		nodEdge.fltSoftness = 2500.0
+		add_child(nodEdge)
+
+
+## What T has put in the sky, for the top line.
+func _describe_storm() -> String:
+	if bolChangingClouds:
+		return "loading clouds..."
+	if nodStorm == null:
+		return strStormArray[intStormMode]
+	return "%s, %d%% grown, %.1f km tall" % [strStormArray[intStormMode], roundi(nodStorm.fltGrowth * 100.0), nodStorm.get_top_height() / 1000.0]
+
+
+## The edge of a cloud sheet from the air: clear on the left, cloud on the right,
+## light rain under it.
+func _show_sheet_edge() -> void:
+	if nodStorm != null:
+		nodStorm.queue_free()
+		nodStorm = null
+	var vc3Ahead := -nodCamera.global_transform.basis.z
+	vc3Ahead = Vector3(vc3Ahead.x, 0.0, vc3Ahead.z).normalized()
+	nodEdge = WebCloudEdge.new()
+	nodEdge.name = "SheetEdge"
+	nodEdge.fltRain = 0.8
+	add_child(nodEdge)
+	nodEdge.global_position = nodCamera.global_position
+	# It travels to your left.
+	nodEdge.rotation.y = atan2(-vc3Ahead.z, vc3Ahead.x)
+	var vc3From := Vector3(nodCamera.global_position.x, nodGround.global_position.y + 6500.0, nodCamera.global_position.z) + vc3Ahead.cross(Vector3.UP) * 900.0
+	nodCamera.look_from(vc3From, vc3From + vc3Ahead * 9000.0 - Vector3.UP * 5200.0 - vc3Ahead.cross(Vector3.UP) * 900.0)
+	nodClouds.reset_history()
 
 
 func _next_type() -> void:
@@ -354,7 +412,7 @@ func _place_panel() -> void:
 	var bolFlat := vc2Screen.x > vc2Screen.y
 	nodPanel.offset_right = -vc2Screen.x * 0.27 if bolFlat else -12.0
 	nodPanel.offset_left = nodPanel.offset_right
-	nodPanel.offset_top = vc2Screen.y * (0.09 if bolFlat else 0.1)
+	nodPanel.offset_top = vc2Screen.y * (0.12 if bolFlat else 0.14)
 
 
 func _add_row(nodParent: Control) -> HBoxContainer:
@@ -606,8 +664,8 @@ func _process(fltDelta: float) -> void:
 	nodCamera.global_position.y = maxf(nodCamera.global_position.y, maxf(_height_at(vc3Over.x, vc3Over.z), 0.0) + 12.0)
 	if nodPanel.visible:
 		_fill_panel()
-	nodHud.text = "Weather: %s   |   %s x%.1f   |   rain here: %d%%   |   %.0f fps   |   sun %s   |   %s\n1-4 weather, 5 saved, 0 dry, C clouds, T storms, U sliders, J sun, G next view, Y style, L repeat, V quality, arrows sun, H hide" % [
-		strWeather, strTypeArray[nodClouds.resCloudData.intType], nodClouds.fltCloudScale, roundi(nodClouds.get_rain(nodCamera.global_position) * 100.0), 1000.0 / maxf(fltFrameMsec, 0.01),
+	nodHud.text = "Showing (T): %s\nWeather: %s   |   %s x%.1f, %s   |   rain here: %d%%   |   %.0f fps   |   sun %s   |   %s\n1-4 weather, 5 saved, 0 dry, C clouds, T storms, U sliders, J sun, G next view, Y style, L repeat, V quality, arrows sun, H hide" % [
+		_describe_storm(), strWeather, strTypeArray[nodClouds.resCloudData.intType], nodClouds.fltCloudScale, WebCloudRenderer.CloudStyle.keys()[nodClouds.intStyle].to_lower(), roundi(nodClouds.get_rain(nodCamera.global_position) * 100.0), 1000.0 / maxf(fltFrameMsec, 0.01),
 		strSunArray[intSunPlace] if intSunPlace >= 0 else "", WebCloudRenderer.Quality.keys()[nodClouds.intQuality].to_lower()]
 
 

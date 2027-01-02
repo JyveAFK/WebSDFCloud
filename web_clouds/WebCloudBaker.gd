@@ -389,11 +389,11 @@ func _build_wall(resStorm: WebCloudStormData, fltFieldArray: PackedFloat32Array)
 	var intStorms := 5
 	for intCell in intStorms:
 		# Each with its own dice, so it is the same storm at every stage.
-		var resRng := RandomNumberGenerator.new()
-		resRng.seed = resStorm.intSeed * 100 + intCell
-		var fltSize: float = [0.95, 0.68, 0.82, 0.62, 0.76][intCell] * resRng.randf_range(0.93, 1.07)
-		var vc2At := Vector2((intCell + 0.5 + resRng.randf_range(-0.16, 0.16)) / intStorms * resStorm.fltTileSize, resStorm.fltFrontMargin + resRng.randf_range(-700.0, 700.0))
-		await _build_giant(resStorm, fltFieldArray, resRng, vc2At, Vector2(0.0, -1.0), fltSize * lerpf(fltGrown, 1.0, 0.15), resStorm.intStage == WebCloudStormData.Stage.ANVIL)
+		var resCellRng := RandomNumberGenerator.new()
+		resCellRng.seed = resStorm.intSeed * 100 + intCell
+		var fltSize: float = [0.95, 0.68, 0.82, 0.62, 0.76][intCell] * resCellRng.randf_range(0.93, 1.07)
+		var vc2At := Vector2((intCell + 0.5 + resCellRng.randf_range(-0.16, 0.16)) / intStorms * resStorm.fltTileSize, resStorm.fltFrontMargin + resCellRng.randf_range(-700.0, 700.0))
+		await _build_giant(resStorm, fltFieldArray, resCellRng, vc2At, Vector2(0.0, -1.0), fltSize * lerpf(fltGrown, 1.0, 0.15), resStorm.intStage == WebCloudStormData.Stage.ANVIL)
 		_set_progress("Building the storm", float(intCell + 1) / (intStorms + 1))
 	var resRng := RandomNumberGenerator.new()
 	resRng.seed = resStorm.intSeed * 100 + 50

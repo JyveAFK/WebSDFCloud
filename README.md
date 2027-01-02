@@ -201,6 +201,23 @@ The line runs along its X axis and travels along -Z.
 - It costs more than a single storm, as it fills more of the view. In software rendering: about 390 ms a frame alone from 26 km,
   530 ms close up, and 1070 ms close up behind a full sky of clouds (that sky alone is about 300 ms).
 
+### The edge of a front
+
+`WebCloudEdge` draws a line across the sky: clear air in front, the renderer's clouds behind. The line runs along its X axis
+without end; the clear side is -Z, the way it travels.
+
+```gdscript
+var nodEdge := WebCloudEdge.new()
+nodEdge.nodFollowWall = $StormWall   # optional: a whole cold front, moving and bending with the wall
+nodEdge.fltRain = 0.7                # rain of its own, hardest just behind the line
+add_child(nodEdge)
+```
+
+- With the stratocumulus sheet and no wall, it is the sharp edge of a cloud sheet as seen from a plane.
+- Clouds shrink toward the line over `fltSoftness` metres. `fltRagged`, `fltWander` and `fltBow` shape the line.
+- It costs next to nothing, and the clear side is quick to draw. Rain, shadows and gameplay queries follow it.
+- It cuts only the repeating clouds. They stay where they are as it passes: more of them appear behind it. One edge at a time.
+
 `get_sunlight(position)` on the renderer says how much sun gets through all clouds to a place, 0 to 1. With rain, the renderer
 also uses it to turn down the sun's highlight on water (`light_specular` of the sun) when cloud covers it. Turn that off with
 `bolDimSunGlint`.
@@ -346,7 +363,7 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 | H | Hide HUD |
 
 In the rain demo: **1** to **4** weather, **5** your saved weather, **0** dry, **C** cloud type, **T** a single storm,
-then it alone, then a storm wall, then the wall alone, then none, **U** sliders, **J** moves the sun
+then it alone, a storm wall, the wall alone, a whole cold front, the edge of a cloud sheet from the air, then none; the top line says which, **U** sliders, **J** moves the sun
 (behind the rain, behind you, to the side, overhead), **V** quality, and **G**, **Y**, **L**, arrows and **H** as above.
 
 The grey "ladder" ships are placed 60 m in front of the cloud, then 30, 90 and 250 m inside it, so you can see the soft and hard depth modes side by side.

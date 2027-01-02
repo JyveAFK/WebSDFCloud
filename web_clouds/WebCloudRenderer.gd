@@ -613,6 +613,20 @@ func _set_volume_uniforms(resMaterial: ShaderMaterial) -> void:
 	resMaterial.set_shader_parameter("bolNoRepeat", is_never_repeating())
 	if is_never_repeating():
 		WebCloudPatches.set_uniforms(resMaterial, _resDrawn, vc3WorldOffset)
+	var nodEdge := get_edge()
+	resMaterial.set_shader_parameter("bolEdge", nodEdge != null)
+	if nodEdge != null:
+		nodEdge.set_uniforms(resMaterial)
+
+
+## The WebCloudEdge that cuts the clouds off, or null: the first visible one.
+func get_edge() -> WebCloudEdge:
+	if not is_inside_tree():
+		return null
+	for nodEach: WebCloudEdge in get_tree().get_nodes_in_group(WebCloudEdge.strGroup):
+		if nodEach.is_visible_in_tree() and not nodEach.is_queued_for_deletion():
+			return nodEach
+	return null
 
 
 func _set_shadow_uniforms(nodFront: WebCloudFront) -> void:
@@ -673,7 +687,10 @@ func _get_rain_now() -> WebCloudRain:
 	var nodStorm := get_storm()
 	if resRain != null and (bolCloudLayer or nodStorm != null):
 		return resRain
-	return nodStorm.get_rain_look() if nodStorm != null else null
+	if nodStorm != null:
+		return nodStorm.get_rain_look()
+	var nodEdge := get_edge()
+	return nodEdge.get_rain_look() if nodEdge != null and nodEdge.fltRain > 0.0 and bolCloudLayer else null
 
 
 ## The WebCloudStorm being drawn, or null.
@@ -714,7 +731,14 @@ func get_rain(vc3ScenePos: Vector3) -> float:
 	if bolCloudLayer:
 		var vc2Source := Vector2(vc3Source.x + vc3WorldOffset.x, vc3Source.z + vc3WorldOffset.z)
 		var colMap := WebCloudPatches.sample_weather(_resDrawn, vc2Source) if is_never_repeating() else WebCloudWeather.sample(_resDrawn, vc2Source)
-		fltStorm = resNow.storm_of_rank(colMap.g) * WebCloudWeather.get_core(_resDrawn, colMap)
+		var fltBand := 0.0
+		var nodEdge := get_edge()
+		if nodEdge != null:
+			var fltBehind := nodEdge.get_behind(vc3Source)
+			colMap.r *= nodEdge.get_kept(fltBehind)
+			colMap.b *= sqrt(nodEdge.get_kept(fltBehind))
+			fltBand = nodEdge.get_band_rain(fltBehind)
+		fltStorm = maxf(resNow.storm_of_rank(colMap.g), fltBand) * WebCloudWeather.get_core(_resDrawn, colMap)
 		fltBase = lerpf(_resDrawn.fltCloudBottom, WebCloudWeather.get_rain_top(_resDrawn), colMap.a) - vc3WorldOffset.y
 	var nodStorm := get_storm()
 	if nodStorm != null:
@@ -734,10 +758,12 @@ func get_sunlight(vc3ScenePos: Vector3) -> float:
 		var fltFrom := maxf((_resDrawn.fltCloudBottom - vc3WorldOffset.y - vc3ScenePos.y) / _vc3SunDirCurrent.y, 0.0)
 		var fltTo := minf((_resDrawn.fltCloudTop - vc3WorldOffset.y - vc3ScenePos.y) / _vc3SunDirCurrent.y, fltFrom + 20000.0)
 		var fltStep := maxf(fltTo - fltFrom, 0.0) / 14.0
+		var nodEdge := get_edge()
 		for intI in 14:
 			var vc3At := vc3ScenePos + vc3WorldOffset + _vc3SunDirCurrent * (fltFrom + (intI + 0.5) * fltStep)
 			# The bake itself, as the weather map reads it, not the visible surface.
-			fltOptical += (WebCloudPatches.sample(_resDrawn, vc3At).y if is_never_repeating() else _resDrawn._sample_bytes(_resDrawn.intShapeByteArray, 2, 1, vc3At)) * fltStep
+			var fltRaw := WebCloudPatches.sample(_resDrawn, vc3At).y if is_never_repeating() else _resDrawn._sample_bytes(_resDrawn.intShapeByteArray, 2, 1, vc3At)
+			fltOptical += _cut_density(fltRaw, vc3At - vc3WorldOffset, nodEdge) * fltStep
 	var nodFront := _nodLastFront if is_instance_valid(_nodLastFront) else null
 	if nodFront != null:
 		for intI in 20:
@@ -1036,6 +1062,11 @@ func _distance_at(vc3WorldPos: Vector3, nodPusherArray: Array[WebPusher], nodFro
 		fltHole = vc4From.w
 	if _resDrawn and bolCloudLayer:
 		fltDistance = WebCloudPatches.sample(_resDrawn, vc3WorldPos + vc3WorldOffset).x if is_never_repeating() else _resDrawn.get_signed_distance(vc3WorldPos + vc3WorldOffset)
+		var nodEdge := get_edge()
+		if nodEdge != null:
+			var fltBehind := nodEdge.get_behind(vc3WorldPos)
+			# Shrunk clouds near the line are further off than their full shape.
+			fltDistance = maxf(fltDistance + (1.0 - nodEdge.get_kept(fltBehind)) * 300.0, -fltBehind * 0.7)
 	if nodFront != null:
 		fltDistance = minf(fltDistance, nodFront.get_front_distance(vc3WorldPos))
 	return maxf(fltDistance, fltHole)
@@ -1044,6 +1075,14 @@ func _distance_at(vc3WorldPos: Vector3, nodPusherArray: Array[WebPusher], nodFro
 ## Rough density 0..1 of cloud or dust at a scene position.
 func get_cloud_density(vc3WorldPos: Vector3) -> float:
 	return _density_at(vc3WorldPos, _get_pushers(vc3WorldPos), get_front(vc3WorldPos))
+
+
+## Density of the repeating clouds as left by an edge, like sample_shape().
+func _cut_density(fltDensity: float, vc3ScenePos: Vector3, nodEdge: WebCloudEdge) -> float:
+	if nodEdge == null or fltDensity <= 0.0:
+		return fltDensity
+	var fltKept := nodEdge.get_kept(nodEdge.get_behind(vc3ScenePos))
+	return maxf(fltDensity - 1.0 + fltKept, 0.0) / maxf(fltKept, 0.4)
 
 
 func _density_at(vc3WorldPos: Vector3, nodPusherArray: Array[WebPusher], nodFront: WebCloudFront) -> float:
@@ -1055,6 +1094,7 @@ func _density_at(vc3WorldPos: Vector3, nodPusherArray: Array[WebPusher], nodFron
 		vc3WorldPos = Vector3(vc4From.x, vc4From.y, vc4From.z)
 	if _resDrawn and bolCloudLayer:
 		fltDensity = WebCloudPatches.sample(_resDrawn, vc3WorldPos + vc3WorldOffset).y if is_never_repeating() else _resDrawn.get_density(vc3WorldPos + vc3WorldOffset)
+		fltDensity = _cut_density(fltDensity, vc3WorldPos, get_edge())
 	if nodFront != null:
 		fltDensity = maxf(fltDensity, nodFront.get_front_density(vc3WorldPos))
 	return fltDensity
