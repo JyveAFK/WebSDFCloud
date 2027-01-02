@@ -104,6 +104,13 @@ enum CloudStyle { ANIME, FLUFFY, DUSTY }
 @export_range(0.0, 0.02, 0.0001) var fltShadowDensity: float = 0.003
 ## Samples per pixel toward the sun (more = smoother shadow edges, slower).
 @export_range(2, 16) var intShadowSteps: int = 6
+## Haze or fog over the scene, per metre (like an Environment's fog_density). Shadows fade
+## with it, as they darken the land behind the haze and not the haze itself.
+@export var fltShadowHaze: float = 0.0
+## There is see-through water at fltWaterHeight (scene height): shadows then lie on
+## it instead of on the ground below.
+@export var bolWater: bool = false
+@export var fltWaterHeight: float = 0.0
 
 @export_group("Debug")
 ## Off = fixed-step march with no empty-space skipping, to measure the SDF's benefit.
@@ -515,6 +522,9 @@ func _process(fltDelta: float) -> void:
 	_resCompositeMaterial.set_shader_parameter("fltColorDecode", 1.0 if bolHdrStorage else 4.0)
 	_resCompositeMaterial.set_shader_parameter("fltCameraFar", nodActiveCamera.far)
 	_resCompositeMaterial.set_shader_parameter("bolSoftDepth", bolSoftDepth)
+	_resCompositeMaterial.set_shader_parameter("bolWater", bolWater)
+	_resCompositeMaterial.set_shader_parameter("fltWaterHeight", fltWaterHeight)
+	_resCompositeMaterial.set_shader_parameter("fltShadowHaze", fltShadowHaze)
 	_resCompositeMaterial.set_shader_parameter("fltInkStrength", fltInkStrength if intStyle == CloudStyle.ANIME and not bolDebugSteps else 0.0)
 	_resCompositeMaterial.set_shader_parameter("vc3InkColor", Vector3(colInk.r, colInk.g, colInk.b) * lerpf(0.25, 1.0, _fltDaylight))
 	_set_shadow_uniforms(nodFront)
