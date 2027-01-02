@@ -21,6 +21,7 @@ func _initialize() -> void:
 	var intOut := 0
 	for intZ in intSize:
 		if intZ % 8 == 0:
+			@warning_ignore("integer_division")
 			print("[WebGas] Puff pattern %d%%" % (100 * intZ / intSize))
 		for intY in intSize:
 			for intX in intSize:
@@ -29,6 +30,7 @@ func _initialize() -> void:
 				var fltNear := 9.0
 				var fltNext := 9.0
 				for intNeighbour in 27:
+					@warning_ignore("integer_division")
 					var vc3C := vc3Cell + Vector3(intNeighbour % 3 - 1, (intNeighbour / 3) % 3 - 1, intNeighbour / 9 - 1)
 					var intPoint := (posmod(int(vc3C.z), intCells) * intCells + posmod(int(vc3C.y), intCells)) * intCells + posmod(int(vc3C.x), intCells)
 					var fltD := vc3P.distance_squared_to(vc3C + vc3PointArray[intPoint])

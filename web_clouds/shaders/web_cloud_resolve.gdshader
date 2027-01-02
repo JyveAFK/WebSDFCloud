@@ -40,13 +40,13 @@ void fragment() {
 	ivec2 vc2iHalf = (vc2iColorSize + 1) / 2;
 	ivec2 vc2iTexel = ivec2(UV * vec2(float(vc2iColorSize.x + vc2iHalf.x), float(vc2iColorSize.y)));
 	if (vc2iTexel.x >= vc2iColorSize.x) {
-		// Depth is drawn whole every frame.
+		// Depth is drawn whole every frame, and below it the rain, if there is any.
 		ivec2 vc2iFrom = ivec2(vc2iTexel.x - vc2iColorSize.x + vc2iHalf.x, vc2iTexel.y);
-		COLOR = vc2iFrom.y < vc2iHalf.y ? texelFetch(texMarch, vc2iFrom, 0) : vec4(1.0);
+		COLOR = vc2iFrom.y < textureSize(texMarch, 0).y ? texelFetch(texMarch, vc2iFrom, 0) : vec4(0.0);
 	} else {
 		// The drawn pixels nearest to this one, blended.
 		vec2 vc2At = clamp((vec2(vc2iTexel - vc2iSpreadPixel) + 1.0) * 0.5, vec2(0.5), vec2(vc2iHalf) - 0.5);
-		vec4 vc4Current = textureLod(texMarch, vc2At / vec2(float(vc2iHalf.x * 2), float(vc2iHalf.y)), 0.0);
+		vec4 vc4Current = textureLod(texMarch, vc2At / vec2(textureSize(texMarch, 0)), 0.0);
 		if (bolHistoryValid) {
 			vec2 vc2Uv = (vec2(vc2iTexel) + 0.5) / vec2(vc2iColorSize);
 			vec4 vc4Depth = texelFetch(texMarch, min(vc2iTexel / 2, vc2iHalf - 1) + ivec2(vc2iHalf.x, 0), 0);

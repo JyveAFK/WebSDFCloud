@@ -220,10 +220,11 @@ func get_front_distance(vc3ScenePos: Vector3) -> float:
 	if not bolReady or fltStrength <= 0.0:
 		return 1.0e9
 	var vc3Local := get_front_transform().affine_inverse() * vc3ScenePos
-	var fltDistance := resFrontData.get_signed_distance(vc3Local)
+	var vc2Rise := get_rise()
+	var fltDistance := resFrontData.get_signed_distance(_lower(vc3Local, vc2Rise.x)) * _get_safe_factor(vc3Local, vc2Rise.x)
 	if resNextData != null:
 		# Mid-morph there is no exact surface; slide from one to the other.
-		fltDistance = lerpf(fltDistance, resNextData.get_signed_distance(vc3Local), get_morph_blend())
+		fltDistance = lerpf(fltDistance, resNextData.get_signed_distance(_lower(vc3Local, vc2Rise.y)) * _get_safe_factor(vc3Local, vc2Rise.y), get_morph_blend())
 	return fltDistance
 
 
@@ -232,10 +233,52 @@ func get_front_density(vc3ScenePos: Vector3) -> float:
 	if not bolReady:
 		return 0.0
 	var vc3Local := get_front_transform().affine_inverse() * vc3ScenePos
-	var fltDensity := resFrontData.get_density(vc3Local)
+	var vc2Rise := get_rise()
+	var fltDensity := resFrontData.get_density(_lower(vc3Local, vc2Rise.x))
 	if resNextData != null:
-		fltDensity = lerpf(fltDensity, resNextData.get_density(vc3Local), get_morph_blend())
-	return fltDensity * fltStrength
+		fltDensity = _mix_density(fltDensity, resNextData.get_density(_lower(vc3Local, vc2Rise.y)), vc3ScenePos)
+	return fltDensity * fltStrength * _get_share(vc3Local)
+
+
+## How far the two shapes are stretched upward from their bases (1 = as baked).
+func get_rise() -> Vector2:
+	return Vector2.ONE
+
+
+## Length of the baked piece that is drawn end to end along X (0 = just once).
+func get_repeat() -> float:
+	return 0.0
+
+
+## The box it can be in, in its own space.
+func get_draw_box() -> AABB:
+	return AABB(resFrontData.get_box_min(), resFrontData.get_box_size())
+
+
+## Bends of a repeating line (see WebCloudStormWall).
+func get_bend() -> Vector4:
+	return Vector4.ZERO
+
+
+## Baked distances count for this much, where the shape is squashed or bent.
+func _get_safe_factor(_vc3Local: Vector3, fltRise: float) -> float:
+	return minf(fltRise, 1.0)
+
+
+## Density part way from one shape to the other.
+func _mix_density(fltNow: float, fltNext: float, _vc3ScenePos: Vector3) -> float:
+	return lerpf(fltNow, fltNext, get_morph_blend())
+
+
+## How much of the baked density is there, 0..1.
+func _get_share(_vc3Local: Vector3) -> float:
+	return 1.0
+
+
+## Where in a stretched shape's bake a place of the front's own space is.
+func _lower(vc3Local: Vector3, fltRise: float) -> Vector3:
+	var fltBase := resFrontData.fltCumulusBase
+	return Vector3(vc3Local.x, fltBase + (vc3Local.y - fltBase) / fltRise, vc3Local.z) if fltRise != 1.0 and vc3Local.y > fltBase else vc3Local
 
 
 ## Offset of the billow noise in noise repeats, wrapped to 0..1. The pattern

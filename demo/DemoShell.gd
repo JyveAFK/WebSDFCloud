@@ -27,6 +27,12 @@ const dicSceneArray: Array[Dictionary] = [
 		["Next view", KEY_G], ["Night", KEY_N],
 		["Clear", KEY_C],
 	]},
+	{"name": "Rain", "path": "res://demo/web_rain_demo.tscn", "touch": [
+		["Weather", [KEY_1, KEY_2, KEY_3, KEY_4, KEY_0]], ["Next view", KEY_G],
+		["Cloud type", KEY_C], ["Style", KEY_Y],
+		["Sun", KEY_J], ["Quality", KEY_V],
+		["Storm", KEY_T], ["Sliders", KEY_U],
+	]},
 ]
 ## The boot splash in the project settings uses the same picture, colour and
 ## fit, so the start-up splash and this screen look like one.
@@ -80,6 +86,10 @@ func _ready() -> void:
 	# Nobody can see the clouds fade in, so have them finished straight away.
 	if nodClouds != null:
 		nodClouds.skip_fade()
+	elif OS.has_feature("web"):
+		# No clouds to hold the frame rate here: just the same cap.
+		Engine.max_fps = 30
+		tree_exiting.connect(func() -> void: Engine.max_fps = 0)
 	if nodGas != null:
 		nodGas.scan_progress.connect(_on_gas_progress)
 	if nodFront != null:
@@ -225,6 +235,14 @@ func _unhandled_input(objEvent: InputEvent) -> void:
 	if intIndex >= 0 and intIndex < dicSceneArray.size():
 		get_viewport().set_input_as_handled()
 		_change_to(intIndex)
+	elif objEvent.keycode == KEY_I and nodClouds != null:
+		nodClouds.intHoldFps = {0: 30, 30: 60}.get(nodClouds.intHoldFps, 0)
+	elif objEvent.keycode == KEY_M and owner.has_node("WebCloudLens"):
+		var nodLens := owner.get_node("WebCloudLens") as WebCloudLens
+		nodLens.fltAmount = 0.0 if nodLens.fltAmount > 0.0 else 1.0
+		if nodLens.fltAmount <= 0.0:
+			nodLens.clear()
+		print("[WebClouds] Drops on the camera %s" % ("on" if nodLens.fltAmount > 0.0 else "off"))
 	elif objEvent.keycode == KEY_H and nodBar != null:
 		nodBar.visible = not nodBar.visible
 		if nodTouch != null:

@@ -11,8 +11,9 @@ extends Resource
 ## without needing Texture3D serialisation. Textures are rebuilt on load.
 
 ## CUMULUS: separate heaps and towers. STRATOCUMULUS: a low, lumpy sheet with
-## gaps. ALTOCUMULUS: a high, thin field of small puffs in rows.
-enum CloudType { CUMULUS, STRATOCUMULUS, ALTOCUMULUS }
+## gaps. ALTOCUMULUS: a high, thin field of small puffs in rows. CUMULONIMBUS:
+## ordinary heaps with a few giant thunderclouds among them, 12 km tall.
+enum CloudType { CUMULUS, STRATOCUMULUS, ALTOCUMULUS, CUMULONIMBUS }
 
 ## Kind of clouds to bake. Heights and sizes below must suit it: use make()
 ## to get a set that does.
@@ -35,6 +36,11 @@ enum CloudType { CUMULUS, STRATOCUMULUS, ALTOCUMULUS }
 @export var fltDeckBase: float = 3400.0
 ## Maximum thickness of the mid-level deck (metres).
 @export var fltDeckThickness: float = 450.0
+
+## Giant thunderclouds in one tile (CUMULONIMBUS only), and the height of the
+## flat anvils they spread into.
+@export_range(0, 8) var intGiantCount: int = 0
+@export var fltAnvilHeight: float = 11200.0
 
 @export_group("Shape volume")
 ## Voxel counts of the shape volume (X and Z are horizontal and wrap).
@@ -59,6 +65,11 @@ enum CloudType { CUMULUS, STRATOCUMULUS, ALTOCUMULUS }
 ## R8 signed distance to the visual surface (CPU only, same layout and range).
 @export var intVisualSdfByteArray: PackedByteArray
 
+## Top-down storm map (see WebCloudWeather). Empty in older bakes: made on load.
+@export var intWeatherByteArray: PackedByteArray
+## Metres of full-density cloud above one spot that count as 1 in that map.
+@export var fltMostWater: float = 6000.0
+
 @export_group("Drawing")
 ## The renderer multiplies its detail scale and its step length by these:
 ## small, thin clouds need finer detail and shorter steps.
@@ -77,9 +88,15 @@ enum CloudType { CUMULUS, STRATOCUMULUS, ALTOCUMULUS }
 ## L8 bytes for the high-frequency (wisp) noise.
 @export var intDetailHighByteArray: PackedByteArray
 
+## Set in a scaled copy: how much larger it is, and the data it was made from,
+## which keeps the textures.
+var fltScale: float = 1.0
+var resSource: WebCloudData
+
 var resShapeTexture: ImageTexture3D
 var resDetailLowTexture: ImageTexture3D
 var resDetailHighTexture: ImageTexture3D
+var resWeatherTexture: ImageTexture
 
 
 ## New, unbaked data with settings that suit a type of cloud.
@@ -116,7 +133,41 @@ static func make(intCloudType: CloudType, intNewSeed: int = 1) -> WebCloudData:
 			resData.fltStepFactor = 0.4
 			resData.fltErosionFactor = 0.95
 			resData.fltShadeScale = 0.25
+		CloudType.CUMULONIMBUS:
+			resData.fltCoverage = 0.36
+			resData.fltTowerChance = 0.04
+			resData.fltDeckAmount = 0.18
+			resData.intGiantCount = 3
+			resData.fltTileSize = 40000.0
+			resData.fltCloudTop = 13400.0
+			resData.intSizeX = 192
+			resData.intSizeZ = 192
+			resData.intSizeY = 72
+			resData.fltSdfRange = 4000.0
+			resData.fltMostWater = 13000.0
+			resData.fltDetailFactor = 0.65
+			resData.fltShadeScale = 1.4
 	return resData
+
+
+## The same clouds at another size, for WebCloudRenderer.fltCloudScale. Shares the bytes and textures, so it is made
+## at once. Everything grows from the height of the cloud bases.
+func get_scaled(fltSize: float) -> WebCloudData:
+	if is_equal_approx(fltSize, 1.0):
+		return self
+	var resBig := WebCloudData.new()
+	for dicProperty in get_property_list():
+		if dicProperty["usage"] & PROPERTY_USAGE_SCRIPT_VARIABLE and dicProperty["usage"] & PROPERTY_USAGE_STORAGE:
+			resBig.set(dicProperty["name"], get(dicProperty["name"]))
+	resBig.fltScale = fltSize
+	resBig.resSource = self
+	for strName: String in ["fltTileSize", "fltSdfRange", "fltCumulusBaseVariation", "fltDeckThickness", "fltMostWater", "fltShadeScale"]:
+		resBig.set(strName, get(strName) * fltSize)
+	for strName: String in ["fltCloudBottom", "fltCloudTop", "fltDeckBase", "fltAnvilHeight"]:
+		resBig.set(strName, fltCumulusBase + (get(strName) - fltCumulusBase) * fltSize)
+	resBig.fltDetailFactor = fltDetailFactor * pow(fltSize, -0.65)
+	resBig.fltStepFactor = fltStepFactor * sqrt(fltSize)
+	return resBig
 
 
 func is_baked() -> bool:
@@ -136,21 +187,43 @@ func get_sdf_margin() -> float:
 
 ## Builds (or returns cached) GPU textures.
 func get_shape_texture() -> ImageTexture3D:
+	if resSource != null:
+		return resSource.get_shape_texture()
 	if resShapeTexture == null:
 		resShapeTexture = _build_texture_3d(intShapeByteArray, intSizeX, intSizeY, intSizeZ, Image.FORMAT_RG8, 2)
 	return resShapeTexture
 
 
 func get_detail_low_texture() -> ImageTexture3D:
+	if resSource != null:
+		return resSource.get_detail_low_texture()
 	if resDetailLowTexture == null:
 		resDetailLowTexture = _build_texture_3d(intDetailLowByteArray, intDetailSize, intDetailSize, intDetailSize, Image.FORMAT_L8, 1)
 	return resDetailLowTexture
 
 
 func get_detail_high_texture() -> ImageTexture3D:
+	if resSource != null:
+		return resSource.get_detail_high_texture()
 	if resDetailHighTexture == null:
 		resDetailHighTexture = _build_texture_3d(intDetailHighByteArray, intDetailSize, intDetailSize, intDetailSize, Image.FORMAT_L8, 1)
 	return resDetailHighTexture
+
+
+func get_weather_bytes() -> PackedByteArray:
+	if resSource != null:
+		return resSource.get_weather_bytes()
+	if intWeatherByteArray.size() != intSizeX * intSizeZ * 4:
+		intWeatherByteArray = WebCloudWeather.make(self)
+	return intWeatherByteArray
+
+
+func get_weather_texture() -> ImageTexture:
+	if resSource != null:
+		return resSource.get_weather_texture()
+	if resWeatherTexture == null:
+		resWeatherTexture = ImageTexture.create_from_image(Image.create_from_data(intSizeX, intSizeZ, false, Image.FORMAT_RGBA8, get_weather_bytes()))
+	return resWeatherTexture
 
 
 func _build_texture_3d(intByteArray: PackedByteArray, intWidth: int, intHeight: int, intDepth: int, intFormat: int, intChannels: int) -> ImageTexture3D:

@@ -2,11 +2,17 @@ extends SceneTree
 ## Offline bake: godot --headless --path <project> --script res://tools/bake_clouds.gd -- [seed]
 ## Writes res://web_clouds/baked/web_cloud_data.res
 ##
-## Other cloud types: ... -- stratocumulus [seed]   or   ... -- altocumulus [seed]
+## Other cloud types: ... -- stratocumulus [seed]   ... -- altocumulus [seed]   or   ... -- cumulonimbus [seed]
 ## Writes res://web_clouds/baked/web_cloud_<type>.res
+##
+## Storm map only, in every saved bake (their clouds stay as they are): ... -- weather
 ##
 ## Storm fronts: ... -- front <seed> [output name]
 ## Writes res://web_clouds/baked/<output name>.res (default web_cloud_front)
+##
+## The single storm, all stages: ... -- storm [seed]
+## Writes res://web_clouds/baked/web_cloud_storm_<stage>.res
+## The same for a piece of the storm wall: ... -- wall [seed]
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -16,6 +22,24 @@ func _run() -> void:
 	var strArgArray := OS.get_cmdline_user_args()
 	if strArgArray.size() > 0 and strArgArray[0] == "front":
 		await _bake_front(strArgArray)
+		quit()
+		return
+	if strArgArray.size() > 0 and strArgArray[0] in ["storm", "wall"]:
+		for strStage: String in WebCloudStormData.Stage.keys():
+			var intStage: WebCloudStormData.Stage = WebCloudStormData.Stage[strStage]
+			var intSeed := int(strArgArray[1]) if strArgArray.size() > 1 else 1
+			var resStorm := WebCloudStormData.make_wall_stage(intStage, intSeed) if strArgArray[0] == "wall" else WebCloudStormData.make_stage(intStage, intSeed)
+			await WebCloudBaker.new(null, 0).bake_storm(resStorm)
+			var strFile := "res://web_clouds/baked/web_cloud_%s_%s.res" % [strArgArray[0], strStage.to_lower()]
+			print("[WebClouds] Saved %s (error %d)" % [strFile, ResourceSaver.save(resStorm, strFile, ResourceSaver.FLAG_COMPRESS)])
+		quit()
+		return
+	if strArgArray.size() > 0 and strArgArray[0] == "weather":
+		for strName: String in ["web_cloud_data", "web_cloud_stratocumulus", "web_cloud_altocumulus", "web_cloud_cumulonimbus"]:
+			var strFile := "res://web_clouds/baked/%s.res" % strName
+			var resOld: WebCloudData = load(strFile)
+			resOld.intWeatherByteArray = WebCloudWeather.make(resOld)
+			print("[WebClouds] Saved %s (error %d)" % [strFile, ResourceSaver.save(resOld, strFile, ResourceSaver.FLAG_COMPRESS)])
 		quit()
 		return
 	var resData := WebCloudData.new()
