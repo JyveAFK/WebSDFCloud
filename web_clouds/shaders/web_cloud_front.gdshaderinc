@@ -7,6 +7,7 @@ uniform bool bolFront = false;
 uniform sampler3D texFrontA : filter_linear, repeat_enable;   // R = SDF, G = base density
 uniform sampler3D texFrontB : filter_linear, repeat_enable;   // the shape being morphed to
 uniform float fltFrontMorph = 0.0;                            // 0 = only A
+uniform bool bolFrontSolidMorph = false;                      // storms: grow from one shape to the other, see solid_morph()
 uniform mat4 matFrontInv;                                     // scene space to front space
 uniform vec3 vc3FrontBoxMin = vec3(-8000.0, -200.0, -1000.0);
 uniform vec3 vc3FrontBoxSize = vec3(16000.0, 2900.0, 7000.0);
@@ -47,6 +48,16 @@ vec3 front_uvw(vec3 vc3Local, float fltRise, vec3 vc3Texels) {
 	return vec3(fltFrontRepeat > 0.0 ? vc3Uvw.x : vc3Inside.x, vc3Inside.yz);
 }
 
+// Density part way from one shape to the other. Plain mixing gives thin cloud
+// wherever only one of them has any, and the noise breaks that up into specks.
+// Here the cloud stays solid and its surface moves, where the blended distance
+// (metres) says. Keep in step with WebCloudStorm._mix_density().
+float solid_morph(float fltA, float fltB, float fltMorph, float fltDistance) {
+	float fltSolid = max(fltA, fltB) * smoothstep(100.0, -200.0, fltDistance);
+	float fltShare = smoothstep(0.0, 0.08, fltMorph) * (1.0 - smoothstep(0.92, 1.0, fltMorph));
+	return mix(mix(fltA, fltB, fltMorph), fltSolid, fltShare);
+}
+
 // x = safe distance to skip (metres), y = base density, z = distance blended
 // through a morph (for shading, so nothing jumps when it ends). vc3Local is in front space
 // and must be inside the box.
@@ -64,6 +75,9 @@ vec3 sample_front(vec3 vc3Local) {
 		vec2 vc2Next = texture(texFrontB, front_uvw(vc3Local, vc2Rise.y, vc3Texels)).rg;
 		vc2Next.r = (vc2Next.r * 2.0 - 1.0) * min(vc2Rise.y, 1.0);
 		vc3Shape = vec3(min(vc2Raw.r, vc2Next.r), mix(vc2Raw, vc2Next, fltFrontMorph).yx);
+		if (bolFrontSolidMorph) {
+			vc3Shape.y = solid_morph(vc2Raw.g, vc2Next.g, fltFrontMorph, vc3Shape.z * fltFrontSdfRange * vc4Warp.w);
+		}
 	}
 	return vec3(vc3Shape.x * fltFrontSdfRange * vc4Warp.w, vc3Shape.y * fltFrontStrength * vc4Warp.z, vc3Shape.z * fltFrontSdfRange);
 }

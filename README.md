@@ -134,7 +134,7 @@ not the `WebCloudData` resource, which only knows the plain tile.
 - `FLUFFY`: soft and realistic (the default).
 - `ANIME`: solid puffs in three flat tones with thin outlines (`fltInkStrength`, `colInk`; 0 = no lines).
   The dust wall is drawn this way too. About 15 to 20% slower than fluffy in software rendering.
-- `DUSTY`: thin, hazy cloud tinted with `colDusty`. About 40 to 50% slower, as rays go deeper.
+- `DUSTY`: thin, hazy cloud tinted with `colDusty`. Storms and storm walls follow it; a dust wall keeps its own colour. About 40 to 50% slower, as rays go deeper.
 
 `colCloud` tints the clouds in the other two styles. Outlines follow the half-size depth image, so they
 are slightly stepped up close; a higher `fltResolutionScale` makes them finer.
@@ -343,7 +343,7 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 
 | Key | Action |
 | --- | --- |
-| Click / right-drag, Esc | Look (click captures the mouse) |
+| Click, Esc | Look round (either button captures the mouse), let go of it |
 | WASD, Q/E, Shift, wheel | Move, down/up, fast, speed |
 | 1 / 2 / 3 | Quality low / medium / high (64 / 96 / 144 steps) |
 | R | Cloud resolution scale 0.35 / 0.5 / 0.75 / 1.0 (starts at 0.75) |

@@ -623,6 +623,16 @@ func _unhandled_input(objEvent: InputEvent) -> void:
 			nodPanel.visible = nodHud.visible and not TouchControls.is_touch_device()
 
 
+## The depth buffer is finest close to the camera, and runs short far away: the
+## shores zigzag. Start it as far out as the nearest thing allows.
+func _fit_near_plane() -> void:
+	var vc3Over := nodCamera.global_position - nodGround.global_position
+	var fltClear := vc3Over.y - maxf(_height_at(vc3Over.x, vc3Over.z), 0.0)
+	for nodShip in nodShipArray:
+		fltClear = minf(fltClear, nodCamera.global_position.distance_to(nodShip.global_position) - 100.0)
+	nodCamera.near = clampf(fltClear * 0.05, 0.5, 40.0)
+
+
 func _go_to_viewpoint(intIndex: int) -> void:
 	if dicViewpointArray.is_empty():
 		return
@@ -662,11 +672,14 @@ func _process(fltDelta: float) -> void:
 	# Stay out of the ground.
 	var vc3Over := nodCamera.global_position - nodGround.global_position
 	nodCamera.global_position.y = maxf(nodCamera.global_position.y, maxf(_height_at(vc3Over.x, vc3Over.z), 0.0) + 12.0)
+	_fit_near_plane()
 	if nodPanel.visible:
 		_fill_panel()
 	nodHud.text = "Showing (T): %s\nWeather: %s   |   %s x%.1f, %s   |   rain here: %d%%   |   %.0f fps   |   sun %s   |   %s\n1-4 weather, 5 saved, 0 dry, C clouds, T storms, U sliders, J sun, G next view, Y style, L repeat, V quality, arrows sun, H hide" % [
 		_describe_storm(), strWeather, strTypeArray[nodClouds.resCloudData.intType], nodClouds.fltCloudScale, WebCloudRenderer.CloudStyle.keys()[nodClouds.intStyle].to_lower(), roundi(nodClouds.get_rain(nodCamera.global_position) * 100.0), 1000.0 / maxf(fltFrameMsec, 0.01),
 		strSunArray[intSunPlace] if intSunPlace >= 0 else "", WebCloudRenderer.Quality.keys()[nodClouds.intQuality].to_lower()]
+	if not TouchControls.is_touch_device():
+		nodHud.text += "\nClick to look round, Esc frees the mouse, WASD Q E fly, wheel speed"
 
 
 # ---------------------------------------------------------------------------

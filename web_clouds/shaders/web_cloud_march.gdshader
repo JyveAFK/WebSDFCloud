@@ -473,6 +473,7 @@ void fragment() {
 	float fltEntry = fltNoCloud;
 	float fltHalfOpaque = fltNoCloud;
 	int intStepsTaken = 0;
+	int intShortUntil = 0;       // short steps only, up to this one
 	float fltViewOptical = 0.0;
 	float fltLastT = fltT;
 	float fltPushChange = 0.0;
@@ -519,6 +520,15 @@ void fragment() {
 			intStepsTaken = intI + 1;
 			vec3 vc3P = vc3Ro + vc3Rd * fltT;
 			float fltStep = fltStepBase * (1.0 + fltT * fltStepGrowth);
+			// A ray that skims along a wall uses up its steps on short ones, and would
+			// stop before it reached what lies behind. As they run low it strides out
+			// through clear air.
+			float fltUsed = float(intI) / float(intMaxSteps);
+			float fltStride = fltStep;
+			if (fltUsed > 0.3 && intI >= intShortUntil) {
+				float fltNeeded = (min(vc2Range.y, fltMaxDistance * 0.8) - fltT) / max(float(intMaxSteps - intI) * 0.8, 1.0);
+				fltStride = max(fltStep, fltNeeded * smoothstep(0.3, 0.6, fltUsed) * mix(0.75, 1.0, fltJitter));
+			}
 			// What is here now, once ships and blasts have pushed things about.
 			vec3 vc3From = vc3P;
 			Push objPush;
@@ -539,6 +549,9 @@ void fragment() {
 				}
 				fltSkip = vc2S.x - fltSdfMargin;
 			}
+			// Never further than the ordinary clouds allow: far ones are small, and
+			// striding over them leaves specks.
+			fltStride = min(fltStride, max(fltSkip, fltStep));
 			vec3 vc3Local = vec3(0.0);
 			vec3 vc3F = vec3(1e9, 0.0, 1e9);
 			if (bolFront) {
@@ -566,7 +579,7 @@ void fragment() {
 			if (bolUseSdf && fltSkip > 0.0) {
 				// Sphere trace through clear air.
 				fltLastT = fltT;
-				fltT += max(fltSkip, fltStep);
+				fltT += max(fltSkip, max(fltStep, fltStride));
 				continue;
 			}
 			if (bolAnime) {
@@ -576,7 +589,7 @@ void fragment() {
 				vec2 vc2Puff = vec2(max(fltCloudPuff, fltDustPuff), step(fltCloudPuff, fltDustPuff));
 				if (vc2Puff.x < fltAnimeDensity) {
 					fltLastT = fltT;
-					fltT += fltStep;
+					fltT += max(fltStep, fltStride);
 					continue;
 				}
 				// Inside a puff: home in on where its surface is.
@@ -598,6 +611,24 @@ void fragment() {
 					vc3Light = anime_shade(vc3Ro + vc3Rd * fltT, vc3Rd, fltT, vc2Puff.y) * fltDimmed;
 				}
 				break;
+			}
+			if (fltT - fltLastT > fltStep * 1.5 && fltUsed > 0.3 && puff_density(vc3P).x > 0.02) {
+				// A long stride ended inside cloud: go back to where the cloud began,
+				// or neighbouring rays start at different depths, which shows as stripes.
+				float fltOut = fltLastT;
+				float fltIn = fltT;
+				for (int intJ = 0; intJ < 5; intJ++) {
+					float fltMid = (fltOut + fltIn) * 0.5;
+					if (puff_density(vc3Ro + vc3Rd * fltMid).x > 0.02) {
+						fltIn = fltMid;
+					} else {
+						fltOut = fltMid;
+					}
+				}
+				fltT = fltIn + fltJitter * fltStep;
+				fltLastT = fltT;
+				intShortUntil = intI + 10;  // or it would stride off and land here again
+				continue;
 			}
 			float fltLayerSigma = cloud_density(vc3From, vc2S.y, fltT, !bolDepthHalf) * fltExtinction;
 			float fltDustSigma = bolFront ? front_density(vc3Local, vc3F.y, fltT, !bolDepthHalf) * fltFrontExtinction : 0.0;
@@ -638,8 +669,12 @@ void fragment() {
 					float fltAmbientOcclusion = exp(min(min(vc2S.x, vc3F.z), 0.0) / mix(900.0 * fltShadeScale, fltFrontShade, fltDustShare));
 					vec3 vc3Ambient = vc3Albedo * mix(vc3AmbientBottom, vc3AmbientTop, sqrt(fltHeight)) * mix(0.35, 1.0, fltAmbientOcclusion);
 					// Darkest at the base, with kilometres of cloud above it.
-					vc3Ambient *= 1.0 - 0.85 * fltStorm * (1.0 - smoothstep(0.0, 0.7, fltHeight));
 					vec3 vc3Scatter = vc3SunColor * vc3Sun + vc3Ambient;
+					// Darkening the sky's share alone would leave the sun's colour, and storm
+					// clouds would look pink beside the others: darken both by as much.
+					float fltAmbientLost = 0.85 * fltStorm * (1.0 - smoothstep(0.0, 0.7, fltHeight));
+					vec3 vc3Bright = vec3(0.3, 0.6, 0.1);
+					vc3Scatter *= 1.0 - fltAmbientLost * dot(vc3Ambient, vc3Bright) / max(dot(vc3Scatter, vc3Bright), 1e-5);
 					// Energy-conserving integration over the step.
 					vc3Light += fltThrough * vc3Scatter * (1.0 - fltStepTransmit);
 
@@ -681,7 +716,8 @@ void fragment() {
 					bolDustHalf = fltDustSigma > fltLayerSigma;
 				}
 			}
-			fltT += fltStep;
+			fltLastT = fltT;
+			fltT += fltSigma > 0.00003 ? fltStep : max(fltStep, fltStride);
 		}
 	}
 
