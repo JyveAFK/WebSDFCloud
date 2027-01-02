@@ -339,6 +339,22 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 * Offline: `godot --headless --path . --script res://tools/bake_clouds.gd -- <seed>` (about 4 s). This always replaces the shipped bake.
 * At runtime on the web: the bake spreads over frames (12 ms per frame) so the page never freezes. It is faster and smaller to ship a pre-baked `.res`.
 
+## A steady frame rate, and web builds
+
+Set `intHoldFps` on the renderer (0 = off) to hold a frame rate. It caps the game there, and while frames run late
+it draws the clouds with less detail: first less resolution, then lower quality. The rest of the scene stays sharp.
+`intQuality` and `fltResolutionScale` are the most it uses.
+
+* **More detail again:** a cap hides how much time is to spare, so after 20 s of steady frames it tries one step more.
+  If that is too slow it goes back within about 2 s, and waits twice as long before the next try (up to 5 minutes).
+* **When something else is slow** (terrain, physics), less cloud detail does not help. It notices, puts the detail
+  back and leaves the clouds alone for a minute.
+* **The cap** is `Engine.max_fps`. If your game or project already sets one, that stays. `bolHoldCaps = false` means no cap.
+* **Web exports** start with `intWebHoldFps` (30), `intWebQuality` (medium) and `fltWebResolutionScale` (0.6) instead.
+  Turn that off with `bolWebSettings`, for example when your game has its own graphics menu.
+* `describe_pace()` gives a line for the screen, such as "holding 30 fps, clouds at 0.60 medium". Each change is also
+  printed in the console.
+
 ## Demo controls
 
 | Key | Action |
@@ -350,6 +366,7 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 | K | SDF skipping on/off |
 | O | Cloud shadows on/off (the green test deck sits below the clouds) |
 | T | Temporal blending on/off |
+| I | Hold 30 fps / 60 fps / no frame rate (web builds start at 30) |
 | Y | Style: anime, fluffy, dusty (also in the dust storm demo) |
 | C | Cloud type: cumulus, stratocumulus, altocumulus, storm sky |
 | L | Repeating sky / sky that never repeats |

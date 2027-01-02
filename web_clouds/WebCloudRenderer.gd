@@ -68,6 +68,24 @@ enum CloudStyle { ANIME, FLUFFY, DUSTY }
 ## available on practically all desktop browsers). Off = 8-bit with scaled colour.
 @export var bolHdrStorage: bool = true
 
+@export_group("Steady frame rate")
+## Hold this many frames a second, 0 = off: caps the game there, and draws the
+## clouds with less detail while frames run late. intQuality and
+## fltResolutionScale are then the most it uses. Can change while running.
+@export_range(0, 120, 1) var intHoldFps: int = 0:
+	set(value):
+		if value != intHoldFps:
+			intHoldFps = value
+			_restart_pace()
+## Cap the whole game at intHoldFps (Engine.max_fps). Without a cap the rate
+## swings above it. A cap set elsewhere is left alone.
+@export var bolHoldCaps: bool = true
+## In web exports, start with the three values below instead of the ones above.
+@export var bolWebSettings: bool = true
+@export_range(0, 120, 1) var intWebHoldFps: int = 30
+@export var intWebQuality: Quality = Quality.MEDIUM
+@export_range(0.2, 1.0, 0.05) var fltWebResolutionScale: float = 0.6
+
 @export_group("Storm front and lights")
 ## Draw the repeating cloud tile. Off = only the dust front (a cloudless planet).
 @export var bolCloudLayer: bool = true
@@ -240,12 +258,21 @@ var _fltRainFall: float = 0.0
 ## Top-down weather map: tiny and never drawn until there is rain.
 var _nodRainMap: WebCloudRainMap
 var _fltStepBase: float = 70.0
+var _objPace := WebCloudPace.new()
+var _intLastFrameUsec: int = 0
+## The cap it has put on Engine.max_fps, 0 = none.
+var _intOwnCap: int = 0
 
 
 func _ready() -> void:
 	# Run after cameras and controllers have moved this frame.
 	process_priority = 1000
 	add_to_group(WebSight.strGroup)
+	if bolWebSettings and OS.has_feature("web"):
+		intQuality = intWebQuality
+		fltResolutionScale = fltWebResolutionScale
+		intHoldFps = intWebHoldFps
+	_set_cap()
 	if resCloudData == null:
 		resCloudData = WebCloudData.new()
 	if not resCloudData.is_baked():
@@ -259,6 +286,8 @@ func _ready() -> void:
 	fade_to(1.0, 0.0 if _bolSkipStartupFade else fltFadeInSeconds)
 	bolReady = true
 	print("[WebClouds] Renderer ready: quality %s, scale %.2f, HDR storage %s" % [Quality.keys()[intQuality], fltResolutionScale, bolHdrStorage])
+	if intHoldFps > 0:
+		print("[WebClouds] Holding %d fps" % intHoldFps)
 	ready_to_render.emit()
 
 
@@ -369,8 +398,68 @@ func _build_nodes() -> void:
 	add_child(_nodComposite)
 
 
+func _enter_tree() -> void:
+	if bolReady:
+		_set_cap()
+
+
+## Puts the cap on, or takes its own off. One set by the game or the project stays.
+func _set_cap() -> void:
+	var intWanted := intHoldFps if bolHoldCaps else 0
+	if Engine.max_fps == _intOwnCap or Engine.max_fps == 0:
+		Engine.max_fps = intWanted
+		_intOwnCap = intWanted
+
+
+func _restart_pace() -> void:
+	_objPace.restart()
+	_intLastFrameUsec = 0
+	if is_inside_tree():
+		_set_cap()
+	if bolReady:
+		_apply_quality()
+		print("[WebClouds] %s" % ("Holding %d fps" % intHoldFps if intHoldFps > 0 else "Holding no frame rate"))
+
+
+## Less or more detail, going by how long the last frames took.
+func _update_pace() -> void:
+	if intHoldFps <= 0:
+		return
+	var intNow := Time.get_ticks_usec()
+	var fltSeconds := (intNow - _intLastFrameUsec) / 1000000.0
+	var bolFirst := _intLastFrameUsec == 0
+	_intLastFrameUsec = intNow
+	if bolFirst or not bolSettled or _bolFading or _bolChangingClouds:
+		_objPace.skip()
+		return
+	# A cap below the wanted rate is the best there is.
+	var fltWanted := float(intHoldFps if Engine.max_fps <= 0 else mini(intHoldFps, Engine.max_fps))
+	if _objPace.update(fltSeconds, fltWanted):
+		_apply_quality()
+	if _objPace.strNews != "":
+		print("[WebClouds] Holding %d fps: %s (clouds at %.2f, %s)" % [intHoldFps, _objPace.strNews, get_drawn_scale(), Quality.keys()[get_drawn_quality()].to_lower()])
+
+
+## fltResolutionScale and intQuality as drawn now, after what was given up to
+## hold intHoldFps.
+func get_drawn_scale() -> float:
+	return maxf(fltResolutionScale * WebCloudPace.varLevelArray[_objPace.intLevel][0], minf(fltResolutionScale, 0.2))
+
+
+func get_drawn_quality() -> Quality:
+	return maxi(intQuality - WebCloudPace.varLevelArray[_objPace.intLevel][1], Quality.LOW) as Quality
+
+
+## For a line on screen: "holding 30 fps, clouds at 0.60 medium".
+func describe_pace() -> String:
+	if intHoldFps <= 0:
+		return "holding no frame rate"
+	var bolLate := _objPace.fltMeasuredFps > 0.0 and _objPace.fltMeasuredFps < intHoldFps * WebCloudPace.fltLateShare
+	return "%s %d fps, clouds at %.2f %s" % ["can't hold" if bolLate else "holding", intHoldFps, get_drawn_scale(), Quality.keys()[get_drawn_quality()].to_lower()]
+
+
 func _apply_quality() -> void:
-	match intQuality:
+	match get_drawn_quality():
 		Quality.LOW:
 			intMaxSteps = 64
 			_intLightSteps = 3
@@ -500,6 +589,7 @@ func _process(fltDelta: float) -> void:
 		_apply_lighting(_resMarchMaterialArray[0])
 		return
 
+	_update_pace()
 	var dicView := _compute_view(nodActiveCamera)
 	var vc2iWanted: Vector2i = dicView["vc2iSize"]
 	if vc2iWanted != vc2iCloudSize:
@@ -586,10 +676,11 @@ func _process(fltDelta: float) -> void:
 ## image size, Vector2i).
 func _compute_view(nodActiveCamera: Camera3D) -> Dictionary:
 	var vc2Screen := get_viewport().get_visible_rect().size
+	var fltScale := get_drawn_scale()
 	return {
 		"trnHead": nodActiveCamera.global_transform,
 		"matProjection": nodActiveCamera.get_camera_projection(),
-		"vc2iSize": Vector2i(maxi(roundi(vc2Screen.x * fltResolutionScale), 16), maxi(roundi(vc2Screen.y * fltResolutionScale), 16)),
+		"vc2iSize": Vector2i(maxi(roundi(vc2Screen.x * fltScale), 16), maxi(roundi(vc2Screen.y * fltScale), 16)),
 	}
 
 
@@ -795,6 +886,9 @@ func _update_sun_glint(vc3CamPos: Vector3, fltDelta: float, bolOn: bool) -> void
 
 
 func _exit_tree() -> void:
+	if _intOwnCap > 0 and Engine.max_fps == _intOwnCap:
+		Engine.max_fps = 0
+	_intOwnCap = 0
 	_restore_sun_glint()
 
 

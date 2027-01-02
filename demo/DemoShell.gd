@@ -86,6 +86,10 @@ func _ready() -> void:
 	# Nobody can see the clouds fade in, so have them finished straight away.
 	if nodClouds != null:
 		nodClouds.skip_fade()
+	elif OS.has_feature("web"):
+		# No clouds to hold the frame rate here: just the same cap.
+		Engine.max_fps = 30
+		tree_exiting.connect(func() -> void: Engine.max_fps = 0)
 	if nodGas != null:
 		nodGas.scan_progress.connect(_on_gas_progress)
 	if nodFront != null:
@@ -231,6 +235,8 @@ func _unhandled_input(objEvent: InputEvent) -> void:
 	if intIndex >= 0 and intIndex < dicSceneArray.size():
 		get_viewport().set_input_as_handled()
 		_change_to(intIndex)
+	elif objEvent.keycode == KEY_I and nodClouds != null:
+		nodClouds.intHoldFps = {0: 30, 30: 60}.get(nodClouds.intHoldFps, 0)
 	elif objEvent.keycode == KEY_H and nodBar != null:
 		nodBar.visible = not nodBar.visible
 		if nodTouch != null:

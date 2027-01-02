@@ -351,14 +351,14 @@ func _update_hud() -> void:
 	var strWhere := "inside cloud" if fltDist < 0.0 else ("cloud edge" if fltDist < 150.0 else "clear air")
 	var strDebug: String = ["off", "cloud depth", "mesh visibility", "step heatmap"][intDebugView]
 	if TouchControls.is_touch_device():
-		nodHud.text = "%d fps   %s, %s   quality %s\nshadows %s   sky %s" % [Engine.get_frames_per_second(), WebCloudData.CloudType.keys()[nodClouds.resCloudData.intType].to_lower(), WebCloudRenderer.CloudStyle.keys()[nodClouds.intStyle].to_lower(), WebCloudRenderer.Quality.keys()[nodClouds.intQuality].to_lower(), "on" if nodClouds.bolCloudShadows else "off", "never repeats" if nodClouds.bolNoRepeat else "repeats"]
+		nodHud.text = "%d fps   %s, %s   quality %s\nshadows %s   sky %s\n%s" % [Engine.get_frames_per_second(), WebCloudData.CloudType.keys()[nodClouds.resCloudData.intType].to_lower(), WebCloudRenderer.CloudStyle.keys()[nodClouds.intStyle].to_lower(), WebCloudRenderer.Quality.keys()[nodClouds.intQuality].to_lower(), "on" if nodClouds.bolCloudShadows else "off", "never repeats" if nodClouds.bolNoRepeat else "repeats", nodClouds.describe_pace()]
 		return
 	nodHud.text = "\n".join([
-		"WebClouds   %d fps (%.1f ms)   %s" % [Engine.get_frames_per_second(), fltFrameMsec, RenderingServer.get_video_adapter_name()],
-		"Cloud pass %dx%d (scale %.2f)   quality %s, %d steps   SDF skipping %s   temporal %s   depth %s" % [nodClouds.vc2iCloudSize.x, nodClouds.vc2iCloudSize.y, nodClouds.fltResolutionScale, WebCloudRenderer.Quality.keys()[nodClouds.intQuality], nodClouds.intMaxSteps, "on" if nodClouds.bolUseSdf else "OFF", "on" if nodClouds.bolTemporal else "off", "soft" if nodClouds.bolSoftDepth else "hard"],
+		"WebClouds   %d fps (%.1f ms)   %s   %s" % [Engine.get_frames_per_second(), fltFrameMsec, nodClouds.describe_pace(), RenderingServer.get_video_adapter_name()],
+		"Cloud pass %dx%d (scale %.2f)   quality %s, %d steps   SDF skipping %s   temporal %s   depth %s" % [nodClouds.vc2iCloudSize.x, nodClouds.vc2iCloudSize.y, nodClouds.get_drawn_scale(), WebCloudRenderer.Quality.keys()[nodClouds.get_drawn_quality()], nodClouds.intMaxSteps, "on" if nodClouds.bolUseSdf else "OFF", "on" if nodClouds.bolTemporal else "off", "soft" if nodClouds.bolSoftDepth else "hard"],
 		"Altitude %.0f m   %s (distance %.0f m, density %.2f)   sight to freighter %d%%   speed %.0f m/s   debug %s" % [vc3Cam.y, strWhere, fltDist, nodClouds.get_cloud_density(vc3Cam), roundi(WebSight.get_visibility(self, vc3Cam, nodFreighter.global_position) * 100.0) if nodFreighter else 0, nodCamera.fltSpeed, strDebug],
 		"Clouds: %s, %s   shadows %s   sky %s   floating origin %s, world offset (%.0f, %.0f, %.0f)" % [WebCloudData.CloudType.keys()[nodClouds.resCloudData.intType].to_lower(), WebCloudRenderer.CloudStyle.keys()[nodClouds.intStyle].to_lower(), "on" if nodClouds.bolCloudShadows else "off", "never repeats" if nodClouds.bolNoRepeat else "repeats every %.0f km" % (nodClouds.resCloudData.fltTileSize / 1000.0), "auto" if nodClouds.bolAutoFloatingOrigin else "off", nodClouds.vc3WorldOffset.x, nodClouds.vc3WorldOffset.y, nodClouds.vc3WorldOffset.z],
-		"Click/RMB look  WASD QE move  Shift fast  Wheel speed  1/2/3 quality  R res  K SDF  O shadows\nY style  C cloud type  L repeat  T temporal  Z depth  V escort  P freighter  X blast  F debug  G viewpoint  Arrows sun  H hide",
+		"Click/RMB look  WASD QE move  Shift fast  Wheel speed  1/2/3 quality  R res  K SDF  O shadows\nY style  C cloud type  L repeat  T temporal  Z depth  V escort  P freighter  X blast  F debug  G viewpoint  Arrows sun  I hold fps  H hide",
 	])
 
 
