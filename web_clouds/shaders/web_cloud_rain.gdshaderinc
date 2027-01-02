@@ -1,11 +1,12 @@
 // WebClouds: rain, read from the top-down weather map (web_cloud_rain_map).
 // Shared by the march (rain shafts, dark storm clouds) and the composite (rain
-// in front of meshes, dark ground). Needs web_cloud_shape for the slab heights.
+// in front of meshes, dark ground).
 
 uniform bool bolRain = false;
 uniform sampler2D texRainMap : filter_linear, repeat_disable;
 uniform vec2 vc2RainMapCentre = vec2(0.0);   // scene position of the map's middle
 uniform float fltRainMapSize = 64000.0;
+uniform float fltRainPlane = 600.0;          // height the map is drawn for, below all clouds
 uniform float fltRainTop = 1800.0;           // no rain starts above this
 uniform float fltRainBase = 1000.0;          // height of the lowest cloud bases
 uniform float fltRainFloor = 0.0;            // and none falls below this
@@ -13,7 +14,7 @@ uniform float fltRainThickness = 1.0;
 uniform vec2 vc2RainSlant = vec2(0.0);       // metres sideways per metre fallen
 uniform vec3 vc3RainSunDir = vec3(0.4, 0.55, 0.3);
 
-// x = sunlight that gets through the cloud, at the height of the slab's bottom
+// x = sunlight that gets through the cloud, at height fltRainPlane
 // y = sky light that gets through, z = storm strength, w = cloud base (0..1)
 vec4 rain_map(vec2 vc2Flat) {
 	vec2 vc2Uv = (vc2Flat - vc2RainMapCentre) / fltRainMapSize;
@@ -38,14 +39,14 @@ vec2 rain_source(vec3 vc3P) {
 // 1 well below the cloud base, 0 in the cloud: shafts form as they fall, so the
 // dark base shows above them.
 float rain_below(float fltY, float fltBaseShare) {
-	float fltBase = mix(fltCloudBottom, fltRainTop, fltBaseShare);
+	float fltBase = mix(fltRainPlane, fltRainTop, fltBaseShare);
 	return 1.0 - smoothstep(fltBase - 400.0, fltBase + 150.0, fltY);
 }
 
 // Where sunlight reaching a place under the clouds came through them, as a
-// place in the map (which is drawn for the height of the slab's bottom).
+// place in the map (which is drawn for fltRainPlane).
 vec2 rain_sun_entry(vec3 vc3P) {
-	return vc3P.xz + vc3RainSunDir.xz * ((fltCloudBottom - vc3P.y) / max(vc3RainSunDir.y, 0.06));
+	return vc3P.xz + vc3RainSunDir.xz * ((fltRainPlane - vc3P.y) / max(vc3RainSunDir.y, 0.06));
 }
 
 // Part of a ray that can have rain in it; x > y = none.

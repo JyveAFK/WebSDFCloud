@@ -100,6 +100,38 @@ func bake_front(resFront: WebCloudFrontData) -> void:
 	print("[WebClouds] Front bake finished in %.1f s" % ((Time.get_ticks_msec() - intStartMsec) / 1000.0))
 
 
+## One stage of a single thundercloud. Await it: `await resBaker.bake_storm(resStorm)`.
+func bake_storm(resStorm: WebCloudStormData) -> void:
+	var intStartMsec := Time.get_ticks_msec()
+	_intLastYieldMsec = intStartMsec
+	_intStageCount = intFrontStages
+	_intStage = 0
+	fltOverall = 0.0
+	print("[WebClouds] Storm bake start: %s, seed %d, volume %dx%dx%d" % [WebCloudStormData.Stage.keys()[resStorm.intStage], resStorm.intSeed, resStorm.intSizeX, resStorm.intSizeY, resStorm.intSizeZ])
+	var fltFieldArray := PackedFloat32Array()
+	fltFieldArray.resize(resStorm.intSizeX * resStorm.intSizeY * resStorm.intSizeZ)
+	fltFieldArray.fill(0.0)
+	_set_progress("Building the storm", 0.0, true)
+	var resRng := RandomNumberGenerator.new()
+	resRng.seed = resStorm.intSeed + 7
+	# The same seed at every stage, so each grows out of the one before.
+	await _build_giant(resStorm, fltFieldArray, resRng, Vector2(resStorm.fltTileSize * 0.5, resStorm.fltFrontMargin), Vector2(0.0, -1.0), resStorm.fltGiantSize, resStorm.intStage == WebCloudStormData.Stage.ANVIL)
+	# How tall it came out.
+	var intRow := resStorm.intSizeX
+	for intY in range(resStorm.intSizeY - 1, -1, -1):
+		var fltMost := 0.0
+		for intZ in resStorm.intSizeZ:
+			for intX in intRow:
+				fltMost = maxf(fltMost, fltFieldArray[(intZ * resStorm.intSizeY + intY) * intRow + intX])
+		if fltMost > 0.25:
+			resStorm.fltTopHeight = resStorm.fltCloudBottom + (intY + 1.0) * resStorm.get_voxel_size().y
+			break
+	await _build_sdf(resStorm, fltFieldArray)
+	resStorm.resShapeTexture = null
+	_set_progress("Done", 1.0, true)
+	print("[WebClouds] Storm bake finished in %.1f s: %.1f km tall" % [(Time.get_ticks_msec() - intStartMsec) / 1000.0, resStorm.fltTopHeight / 1000.0])
+
+
 ## Storm wall: a sloping body behind a curved leading edge, with stacked bulges
 ## on the face. Works in box space (X and Z from 0, Y in the front's own height).
 func _shape_front(resFront: WebCloudFrontData, fltFieldArray: PackedFloat32Array) -> void:
@@ -298,7 +330,7 @@ func _build_giants(resData: WebCloudData, fltFieldArray: PackedFloat32Array) -> 
 	print("[WebClouds]   %d giant thunderclouds" % vc2PlaceArray.size())
 
 
-func _build_giant(resData: WebCloudData, fltFieldArray: PackedFloat32Array, resRng: RandomNumberGenerator, vc2At: Vector2, vc2High: Vector2, fltSize: float) -> void:
+func _build_giant(resData: WebCloudData, fltFieldArray: PackedFloat32Array, resRng: RandomNumberGenerator, vc2At: Vector2, vc2High: Vector2, fltSize: float, bolAnvil: bool = true) -> void:
 	var fltBase := resData.fltCumulusBase
 	var fltWide := 4800.0 * fltSize
 	# The base: heaps side by side, all cut off at one height.
@@ -313,7 +345,7 @@ func _build_giant(resData: WebCloudData, fltFieldArray: PackedFloat32Array, resR
 		var bolMain := intTower == 0
 		var vc2Foot := vc2At if bolMain else vc2At - vc2High.rotated(resRng.randf_range(-0.9, 0.9)) * fltWide * (0.3 + 0.2 * intTower)
 		var fltR := (3100.0 if bolMain else resRng.randf_range(1400.0, 2100.0)) * fltSize
-		var fltTop := resData.fltAnvilHeight if bolMain else lerpf(8200.0, 3800.0, float(intTower - 1) / (intTowers - 1)) * resRng.randf_range(0.85, 1.1)
+		var fltTop := resData.fltAnvilHeight if bolMain else lerpf(8200.0, 3800.0, float(intTower - 1) / (intTowers - 1)) * resData.fltAnvilHeight / 11200.0 * resRng.randf_range(0.85, 1.1)
 		var fltY := fltBase + fltR * 0.5
 		while fltY < fltTop:
 			var fltUp := (fltY - fltBase) / (resData.fltAnvilHeight - fltBase)
@@ -324,8 +356,10 @@ func _build_giant(resData: WebCloudData, fltFieldArray: PackedFloat32Array, resR
 				_splat_sphere(resData, fltFieldArray, Vector4(vc2Side.x, fltY + resRng.randf_range(-0.4, 0.4) * fltR, vc2Side.y, fltR * resRng.randf_range(0.25, 0.6)), fltBase)
 			fltY += fltR * resRng.randf_range(0.35, 0.5)
 			# Narrowest two thirds of the way up, then it opens out into the anvil.
-			fltR *= resRng.randf_range(0.9, 0.99) if fltUp < 0.6 or not bolMain else resRng.randf_range(1.03, 1.1)
+			fltR *= resRng.randf_range(0.9, 0.99) if fltUp < 0.6 or not bolMain or not bolAnvil else resRng.randf_range(1.03, 1.1)
 		await _maybe_yield()
+	if not bolAnvil:
+		return
 	# The anvil: where the tower can climb no further it spreads, mostly downwind,
 	# thinning toward its edge. A dome pokes through on top.
 	var vc2Crown := vc2At + vc2High * 1500.0

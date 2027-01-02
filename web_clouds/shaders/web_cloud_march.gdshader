@@ -11,7 +11,7 @@
 // Empty space is skipped by sphere tracing the baked signed distance fields.
 //
 // Two volumes share this one march, so they hide and shade each other properly:
-// the repeating cloud tile ("layer") and an optional moving dust front. Point
+// the repeating cloud tile ("layer") and an optional moving dust front or storm. Point
 // lights (WebCloudLight) glow inside both.
 shader_type canvas_item;
 render_mode blend_disabled, unshaded;
@@ -36,6 +36,8 @@ uniform float fltFrontScaleHigh = 0.0052;
 uniform vec3 vc3FrontStretch = vec3(1.0, 0.75, 1.0);  // < 1 stretches billows along that axis
 uniform vec3 vc3FrontRollLow = vec3(0.0);             // rolling offset, in noise repeats
 uniform vec3 vc3FrontRollHigh = vec3(0.0);
+uniform bool bolFrontStorm = false;                   // it is a storm cloud, not dust
+uniform float fltFrontShade = 350.0;                  // metres in which its shaded folds go dark
 uniform vec3 vc3FrontMotion = vec3(0.0);              // metres the front moved since last frame
 
 // Point lights in the fog
@@ -262,7 +264,14 @@ vec4 march_rain(vec3 vc3Ro, vec3 vc3Rd, float fltJitter, out float fltSeen) {
 		if (fltSigma <= 0.0) {
 			continue;
 		}
-		vec4 vc4Entry = rain_map(rain_sun_entry(vc3P));
+		// A cloud far off casts a soft-edged shadow on the rain, not a line: four
+		// reads round where the sunlight came in, moved a little by the jitter.
+		vec2 vc2Entry = rain_sun_entry(vc3P);
+		vec2 vc2Soft = normalize(vc3SunDir.xz + vec2(1e-5, 0.0)) * min(500.0 + 0.25 * length(vc2Entry - vc3P.xz), 1600.0);
+		vec2 vc2Across = vec2(-vc2Soft.y, vc2Soft.x) * 0.7;
+		float fltNudge = (fltJitter - 0.5) * 0.5;
+		vec4 vc4Entry = 0.25 * (rain_map(vc2Entry + vc2Soft * (fltNudge - 0.75) + vc2Across * 0.25) + rain_map(vc2Entry + vc2Soft * (fltNudge - 0.25) - vc2Across * 0.75)
+			+ rain_map(vc2Entry + vc2Soft * (fltNudge + 0.25) + vc2Across * 0.75) + rain_map(vc2Entry + vc2Soft * (fltNudge + 0.75) - vc2Across * 0.25));
 		// Rain between here and the sun: as thick as here, and as where it came in.
 		float fltToSun = min(max(fltRainTop - vc3P.y, 0.0) / max(vc3SunDir.y, 0.06), 3500.0);
 		float fltOptical = (rain_extinction(fltStorm) + rain_extinction(vc4Entry.z)) * 0.5 * fltToSun;
@@ -347,7 +356,7 @@ vec3 anime_shade(vec3 vc3P, vec3 vc3Rd, float fltT, float fltDustShare) {
 	vec3 vc3Dark = vc3SunColor * 0.014 + vc3AmbientTop * 0.62;
 	vec3 vc3C = mix(vc3Dark, vc3Mid, smoothstep(0.30 - fltSoft, 0.30 + fltSoft, fltTone));
 	vc3C = mix(vc3C, vc3Lit, smoothstep(0.56 - fltSoft, 0.56 + fltSoft, fltTone)) * vc3Albedo;
-	if (bolRain && fltDustShare < 0.5) {
+	if (bolRain && (fltDustShare < 0.5 || bolFrontStorm)) {
 		float fltLayerHeight = clamp((vc3P.y - fltCloudBottom) / (fltCloudTop - fltCloudBottom), 0.0, 1.0);
 		vc3C *= 1.0 - 0.75 * rain_map(vc3P.xz).z * fltStormDark * (1.0 - smoothstep(0.0, 0.7, fltLayerHeight));
 	}
@@ -593,8 +602,9 @@ void fragment() {
 			float fltLayerSigma = cloud_density(vc3From, vc2S.y, fltT, !bolDepthHalf) * fltExtinction;
 			float fltDustSigma = bolFront ? front_density(vc3Local, vc3F.y, fltT, !bolDepthHalf) * fltFrontExtinction : 0.0;
 			// Storm clouds are thicker, so less light gets in.
-			float fltStorm = bolRain && fltLayerSigma > 0.0 ? rain_map(vc3P.xz).z * fltStormDark : 0.0;
+			float fltStorm = bolRain && (fltLayerSigma > 0.0 || (bolFrontStorm && fltDustSigma > 0.0)) ? rain_map(vc3P.xz).z * fltStormDark : 0.0;
 			fltLayerSigma *= 1.0 + fltStorm;
+			fltDustSigma *= bolFrontStorm ? 1.0 + fltStorm : 1.0;
 			float fltSigma = fltLayerSigma + fltDustSigma;
 			if (fltSigma > 0.00003) {
 				if (fltEntry < 0.0) {
@@ -625,10 +635,10 @@ void fragment() {
 					float fltLayerHeight = clamp((vc3P.y - fltCloudBottom) / (fltCloudTop - fltCloudBottom), 0.0, 1.0);
 					float fltDustHeight = clamp((vc3Local.y - vc3FrontBoxMin.y) / vc3FrontBoxSize.y, 0.0, 1.0);
 					float fltHeight = mix(fltLayerHeight, fltDustHeight, fltDustShare);
-					float fltAmbientOcclusion = exp(min(min(vc2S.x, vc3F.z), 0.0) / mix(900.0 * fltShadeScale, 350.0, fltDustShare));
+					float fltAmbientOcclusion = exp(min(min(vc2S.x, vc3F.z), 0.0) / mix(900.0 * fltShadeScale, fltFrontShade, fltDustShare));
 					vec3 vc3Ambient = vc3Albedo * mix(vc3AmbientBottom, vc3AmbientTop, sqrt(fltHeight)) * mix(0.35, 1.0, fltAmbientOcclusion);
 					// Darkest at the base, with kilometres of cloud above it.
-					vc3Ambient *= 1.0 - 0.85 * fltStorm * (1.0 - smoothstep(0.0, 0.7, fltLayerHeight));
+					vc3Ambient *= 1.0 - 0.85 * fltStorm * (1.0 - smoothstep(0.0, 0.7, fltHeight));
 					vec3 vc3Scatter = vc3SunColor * vc3Sun + vc3Ambient;
 					// Energy-conserving integration over the step.
 					vc3Light += fltThrough * vc3Scatter * (1.0 - fltStepTransmit);

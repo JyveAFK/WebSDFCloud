@@ -7,6 +7,8 @@ render_mode blend_disabled, unshaded;
 
 #include "res://web_clouds/shaders/web_cloud_shape.gdshaderinc"
 
+#include "res://web_clouds/shaders/web_cloud_front.gdshaderinc"
+
 uniform sampler2D texWeather : filter_linear, repeat_enable;  // WebCloudWeather
 uniform vec2 vc2MapCentre = vec2(0.0);
 uniform float fltMapSize = 64000.0;
@@ -17,6 +19,33 @@ uniform float fltStrength = 0.8;
 uniform float fltShadeScale = 1.0;  // size of the clouds against cumulus
 
 uniform float fltMostWater = 6000.0;
+
+uniform bool bolTileClouds = true;      // the repeating clouds are drawn
+uniform float fltMapPlane = 600.0;      // height the map is drawn for, below all clouds
+uniform float fltTileRainTop = 1800.0;  // what 1 means for the tile's cloud bases
+uniform float fltMapRainTop = 1800.0;   // and for the map's
+// The single storm (WebCloudStorm), in the front's slot
+uniform float fltStormRain = 0.0;
+uniform float fltStormBase = 1000.0;    // height of its base in the scene
+uniform float fltStormShade = 1.4;
+
+vec3 to_front(vec3 vc3P) {
+	return (matFrontInv * vec4(vc3P, 1.0)).xyz;
+}
+
+float storm_density(vec3 vc3P) {
+	vec3 vc3Local = to_front(vc3P);
+	return inside_front(vc3Local) ? sample_front(vc3Local).y : 0.0;
+}
+
+// Keep in step with WebCloudStorm.get_core().
+float storm_core(vec2 vc2Flat) {
+	float fltSum = 0.0;
+	for (int intI = 0; intI < 4; intI++) {
+		fltSum += storm_density(vec3(vc2Flat.x, fltStormBase + 300.0 + 600.0 * float(intI), vc2Flat.y));
+	}
+	return smoothstep(0.05, 0.65, fltSum * 0.25);
+}
 
 // Keep in step with WebCloudRain.storm_of_rank().
 float storm_of_rank(float fltRank) {
@@ -51,19 +80,57 @@ void fragment() {
 	// Keep in step with WebCloudWeather.get_core().
 	float fltCore = smoothstep(60.0, 1300.0, mix(fltWater, fltWide, 0.6) / fltShadeScale) * smoothstep(20.0, 300.0, fltWater / fltShadeScale);
 	float fltStorm = storm_of_rank(vc4Weather.g) * fltCore;
+	float fltBase = mix(fltCloudBottom, fltTileRainTop, vc4Weather.a);
+	float fltShade = fltWide / fltShadeScale;
+	if (!bolTileClouds) {
+		fltStorm = 0.0;
+		fltShade = 0.0;
+		fltBase = fltStormBase;
+	}
+	if (bolFront) {
+		float fltOwn = storm_core(vc2Flat) * fltStormRain;
+		if (fltOwn > fltStorm) {
+			fltStorm = fltOwn;
+			fltBase = fltStormBase;
+		}
+		// Cloud overhead, gathered from a spiral so its edge is soft.
+		float fltAbove = 0.0;
+		float fltTall = vc3FrontBoxSize.y / 12.0;
+		for (int intI = 0; intI < 12; intI++) {
+			float fltTurn = float(intI) * 2.4;
+			vec2 vc2Side = vec2(cos(fltTurn), sin(fltTurn)) * 900.0 * sqrt((float(intI) + 0.5) / 12.0);
+			fltAbove += storm_density(vec3(vc2Flat + vc2Side, fltStormBase + (float(intI) + 0.5) * fltTall - 400.0).xzy) * fltTall;
+		}
+		fltShade += fltAbove / fltStormShade;
+	}
 
 	// Sunlight, along its slanting way through the real cloud shapes.
 	float fltSun = 0.0;
 	if (vc3SunDir.y > 0.02) {
-		float fltLength = min((fltCloudTop - fltCloudBottom) / vc3SunDir.y, max(14000.0, (fltCloudTop - fltCloudBottom) * 2.0));
-		float fltStep = fltLength / 14.0;
 		float fltOptical = 0.0;
-		for (int intI = 0; intI < 14; intI++) {
-			fltOptical += sample_shape(vec3(vc2Flat.x, fltCloudBottom, vc2Flat.y) + vc3SunDir * ((float(intI) + 0.5) * fltStep)).y * fltStep;
+		vec3 vc3From = vec3(vc2Flat.x, fltMapPlane, vc2Flat.y);
+		if (bolTileClouds) {
+			vec3 vc3Slab = vc3From + vc3SunDir * ((fltCloudBottom - fltMapPlane) / vc3SunDir.y);
+			float fltLength = min((fltCloudTop - fltCloudBottom) / vc3SunDir.y, max(14000.0, (fltCloudTop - fltCloudBottom) * 2.0));
+			float fltStep = fltLength / 14.0;
+			for (int intI = 0; intI < 14; intI++) {
+				fltOptical += sample_shape(vc3Slab + vc3SunDir * ((float(intI) + 0.5) * fltStep)).y * fltStep;
+			}
+		}
+		if (bolFront) {
+			vec3 vc3Ro = to_front(vc3From);
+			vec3 vc3Rd = (matFrontInv * vec4(vc3SunDir, 0.0)).xyz;
+			vec2 vc2Range = front_range(vc3Ro, vc3Rd, 60000.0);
+			float fltStep = max(vc2Range.y - vc2Range.x, 0.0) / 14.0;
+			if (fltStep > 0.0) {
+				for (int intI = 0; intI < 14; intI++) {
+					fltOptical += sample_front(vc3Ro + vc3Rd * (vc2Range.x + (float(intI) + 0.5) * fltStep)).y * fltStep;
+				}
+			}
 		}
 		fltSun = exp(-fltOptical * fltShadowDensity * (1.0 + fltStorm));
 	}
 	// Some always comes in from the sides, so it never gets quite dark.
-	float fltSky = mix(0.16, 1.0, exp(-fltWide / fltShadeScale * 0.0005 * (1.0 + 1.5 * fltStorm)));
-	COLOR = vec4(fltSun, fltSky, fltStorm, vc4Weather.a);
+	float fltSky = mix(0.16, 1.0, exp(-fltShade * 0.0005 * (1.0 + 1.5 * fltStorm)));
+	COLOR = vec4(fltSun, fltSky, fltStorm, clamp((fltBase - fltMapPlane) / (fltMapRainTop - fltMapPlane), 0.0, 1.0));
 }

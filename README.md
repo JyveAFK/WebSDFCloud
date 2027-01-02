@@ -169,6 +169,29 @@ var fltRain := $WebCloudRenderer.get_rain($Ship.global_position)  # 0 = dry, 1 =
 `demo/web_rain_demo.tscn` (F4) has a slider for every setting, and can save them or copy them as text.
 Older bakes get their storm map when they load; `tools/bake_clouds.gd -- weather` adds it to the shipped ones.
 
+### A single storm
+
+`WebCloudStorm` is one thundercloud that you place, move and grow, over any sky or with no other clouds at all.
+
+```gdscript
+var nodStorm := WebCloudStorm.new()
+nodStorm.fltGrowth = 0.0            # 0 = small heap, 0.5 = tower, 1 = full anvil
+add_child(nodStorm)
+nodStorm.global_position = Vector3(8000, 0, -12000)  # the ground under its middle
+nodStorm.grow_to(1.0, 60.0)         # over a minute; growth_finished says when
+```
+
+- It travels, and its anvil streams, along its -Z axis: `fltSpeed`, `bolMoving`.
+- It brings its own rain and darkness (`fltRain`), even when `resRain` is empty. If `resRain` is set, its look settings are used.
+- It climbs as it grows: it blends between three baked shapes, each stretched to the storm's height at that moment.
+  `tools/bake_clouds.gd -- storm <seed>` bakes another one. The three files take 1.5 MB.
+- It uses the renderer's one slot for moving shapes, so it replaces a `WebCloudFront` dust wall: the nearest is drawn.
+- Close to it, the frame costs about twice as much (software rendering, storm filling the view); from 22 km, about the same.
+
+`get_sunlight(position)` on the renderer says how much sun gets through all clouds to a place, 0 to 1. With rain, the renderer
+also uses it to turn down the sun's highlight on water (`light_specular` of the sun) when cloud covers it. Turn that off with
+`bolDimSunGlint`.
+
 ### Cloud shadows
 
 Turn on `bolCloudShadows` and meshes darken where clouds sit between them and the sun. The composite marches the cloud volume toward the sun from each mesh pixel (`intShadowSteps`, default 6). `fltShadowStrength` (default 0.6) sets how dark full cover gets, and `fltShadowDensity` sets how quickly cloud turns into shadow. Shadows fade with the sun's daylight and with the cloud fade. This is a screen-space approximation: it darkens the whole lit colour, so emissive parts dim too, and the meshes' own lighting is unchanged.
@@ -309,7 +332,8 @@ These use the **visual** distance field. `resCloudData.get_signed_distance(vc3Po
 | Arrows | Move the sun (left/right azimuth, up/down elevation) |
 | H | Hide HUD |
 
-In the rain demo: **1** to **4** weather, **5** your saved weather, **0** dry, **C** cloud type, **U** sliders, **J** moves the sun
+In the rain demo: **1** to **4** weather, **5** your saved weather, **0** dry, **C** cloud type, **T** a single storm
+(with these clouds, then alone, then none), **U** sliders, **J** moves the sun
 (behind the rain, behind you, to the side, overhead), **V** quality, and **G**, **Y**, **L**, arrows and **H** as above.
 
 The grey "ladder" ships are placed 60 m in front of the cloud, then 30, 90 and 250 m inside it, so you can see the soft and hard depth modes side by side.
