@@ -229,9 +229,9 @@ func _process(fltDelta: float) -> void:
 		nodHud.text = "WebClouds storm: preparing...  %s" % strBakeText
 		return
 	nodHud.text = "\n".join([
-		"WebClouds storm   %d fps   cloud pass %dx%d" % [Engine.get_frames_per_second(), nodClouds.vc2iCloudSize.x, nodClouds.vc2iCloudSize.y],
+		"WebClouds storm   %d fps   cloud pass %dx%d   %s" % [Engine.get_frames_per_second(), nodClouds.vc2iCloudSize.x, nodClouds.vc2iCloudSize.y, nodClouds.describe_pace()],
 		"Wall %s at %.0f m/s   dust %.0f m from camera   engulfed %.0f%%   morph %.0f%%   %s" % ["moving" if nodFront.bolMoving else "stopped", nodFront.fltSpeed, nodClouds.get_cloud_distance(nodCamera.global_position), nodFront.fltEngulfed * 100.0, nodFront.fltMorph * 100.0, strBakeText],
-		"" if TouchControls.is_touch_device() else "Space start/stop  +/- speed  M morph  B new shape  L lightning  X blast  N night\nY style  R send back  G viewpoint  H hide  Click look  WASD QE fly  Shift fast",
+		"" if TouchControls.is_touch_device() else "Space start/stop  +/- speed  M morph  B new shape  L lightning  X blast  N night\nY style  R send back  G viewpoint  I hold fps  H hide  Click look  WASD QE fly  Shift fast",
 	])
 
 

@@ -675,11 +675,15 @@ func _process(fltDelta: float) -> void:
 	_fit_near_plane()
 	if nodPanel.visible:
 		_fill_panel()
-	nodHud.text = "Showing (T): %s\nWeather: %s   |   %s x%.1f, %s   |   rain here: %d%%   |   %.0f fps   |   sun %s   |   %s\n1-4 weather, 5 saved, 0 dry, C clouds, T storms, U sliders, J sun, G next view, Y style, L repeat, V quality, arrows sun, H hide" % [
+	nodHud.text = "Showing (T): %s\nWeather: %s   |   %s x%.1f, %s   |   rain here: %d%%   |   %.0f fps   |   sun %s   |   %s\n%s\n1-4 weather, 5 saved, 0 dry, C clouds, T storms, U sliders, J sun, G next view, Y style, L repeat, V quality, I hold fps, arrows sun, H hide" % [
 		_describe_storm(), strWeather, strTypeArray[nodClouds.resCloudData.intType], nodClouds.fltCloudScale, WebCloudRenderer.CloudStyle.keys()[nodClouds.intStyle].to_lower(), roundi(nodClouds.get_rain(nodCamera.global_position) * 100.0), 1000.0 / maxf(fltFrameMsec, 0.01),
-		strSunArray[intSunPlace] if intSunPlace >= 0 else "", WebCloudRenderer.Quality.keys()[nodClouds.intQuality].to_lower()]
+		strSunArray[intSunPlace] if intSunPlace >= 0 else "", WebCloudRenderer.Quality.keys()[nodClouds.intQuality].to_lower(), _sentence(nodClouds.describe_pace())]
 	if not TouchControls.is_touch_device():
 		nodHud.text += "\nClick to look round, Esc frees the mouse, WASD Q E fly, wheel speed"
+
+
+func _sentence(strText: String) -> String:
+	return strText.left(1).to_upper() + strText.substr(1)
 
 
 # ---------------------------------------------------------------------------
